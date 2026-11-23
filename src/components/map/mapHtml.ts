@@ -52,6 +52,27 @@ export function buildMapHtml(center: LatLng, zoom: number) {
     box-shadow: 0 1px 4px rgba(36,26,18,0.2); pointer-events: none;
   }
   .fm.sel .fm-name { background: ${colors.accent}; color: #fff; border-color: ${colors.accent}; }
+  .fm-more {
+    display: none; position: absolute; top: -4px; right: -4px; min-width: 22px; height: 22px; padding: 0 5px;
+    border-radius: 11px; background: ${colors.caramel}; color: #fff; border: 2px solid #fff;
+    box-sizing: border-box; font: 800 11px/18px -apple-system, Roboto, sans-serif; text-align: center;
+  }
+  .fm.grp .fm-more { display: block; }
+
+  /* Zoom vừa: ảnh nhỏ hơn, ẩn tên + số ảnh */
+  .z-mid .fm:not(.sel) { width: 44px; height: 44px; }
+  .z-mid .fm:not(.sel) .fm-bubble { inset: 3px; border-width: 2px; border-radius: 12px; font-size: 16px; }
+  .z-mid .fm:not(.sel) .fm-name,
+  .z-mid .fm:not(.sel) .fm-count { display: none; }
+  .z-mid .fm:not(.sel) .fm-rating { font-size: 9px; line-height: 13px; padding: 0 4px; bottom: -5px; }
+
+  /* Zoom xa: chỉ còn ô ảnh nhỏ */
+  .z-far .fm:not(.sel) { width: 30px; height: 30px; }
+  .z-far .fm:not(.sel) .fm-bubble { inset: 2px; border-width: 2px; border-radius: 8px; font-size: 12px; box-shadow: 0 1px 4px rgba(36,26,18,0.35); }
+  .z-far .fm:not(.sel) .fm-name,
+  .z-far .fm:not(.sel) .fm-count,
+  .z-far .fm:not(.sel) .fm-rating { display: none; }
+  .z-far .fm:not(.sel) .fm-more { top: -8px; right: -10px; min-width: 18px; height: 18px; font-size: 9px; line-height: 14px; padding: 0 3px; }
   .me {
     width: 16px; height: 16px; border-radius: 50%; background: #2F80ED;
     border: 3px solid #fff; box-shadow: 0 0 0 6px rgba(47,128,237,0.25);
@@ -90,8 +111,10 @@ export function buildMapHtml(center: LatLng, zoom: number) {
   var selectedId = null;
   var userMarker = null;
 
+  // el là phần tử gốc của Marker — để MapLibre toàn quyền (class maplibregl-marker, position: absolute,
+  // transform). KHÔNG đổi className hay position của nó, nếu không marker sẽ lệch khỏi toạ độ thật
+  // và trôi khi zoom. Mọi thứ hiển thị nằm trong lớp con .fm.
   function render(el, p, sel) {
-    el.className = 'fm' + (sel ? ' sel' : '');
     el.style.zIndex = sel ? 1000 : Math.min(p.post_count + Math.round((p.avg_rating || 0) * 10), 999);
     var inner = p.cover_url ? '<img src="' + esc(p.cover_url) + '" />' : '🍜';
     var count = p.post_count > 1
@@ -101,7 +124,10 @@ export function buildMapHtml(center: LatLng, zoom: number) {
       ? '<span class="fm-rating">' + Number(p.avg_rating).toFixed(1) + ' ★</span>'
       : '';
     var name = '<span class="fm-name">' + esc(p.name) + '</span>';
-    el.innerHTML = '<div class="fm-bubble">' + inner + '</div>' + count + rating + name;
+    el.innerHTML =
+      '<div class="fm' + (sel ? ' sel' : '') + '">' +
+      '<div class="fm-bubble">' + inner + '</div>' + count + rating + name + '<span class="fm-more"></span>' +
+      '</div>';
   }
 
   function setPlaces(list) {
@@ -115,6 +141,8 @@ export function buildMapHtml(center: LatLng, zoom: number) {
         render(el, p, p.id === selectedId);
         el.addEventListener('click', function (ev) {
           ev.stopPropagation();
+          var cur = markers[p.id];
+          if (cur && cur.group && cur.group.length > 1) return zoomIntoGroup(cur.group);
           send({ type: 'select', id: p.id });
         });
         var marker = new maplibregl.Marker({ element: el, anchor: 'center' })
@@ -129,6 +157,7 @@ export function buildMapHtml(center: LatLng, zoom: number) {
     Object.keys(markers).forEach(function (id) {
       if (!seen[id]) { markers[id].marker.remove(); delete markers[id]; }
     });
+    recluster();
   }
 
   function setSelected(id) {
@@ -137,6 +166,74 @@ export function buildMapHtml(center: LatLng, zoom: number) {
     [prev, id].forEach(function (x) {
       var e = x && markers[x];
       if (e) render(e.el, e.p, x === id);
+    });
+    recluster();
+  }
+
+  // ---------- Thu nhỏ + gom nhóm marker khi zoom xa ----------
+  // Marker là ảnh có kích thước cố định (pixel). Zoom xa thì các quán dồn sát nhau → ảnh chồng lên
+  // nhau phủ kín bản đồ. Nên: zoom càng xa marker càng nhỏ, và quán gần nhau gom thành 1 ảnh "+N".
+  var level = null;
+  function levelFor(z) { return z < 13 ? 'far' : z < 15 ? 'mid' : 'near'; }
+  function applyLevel() {
+    var l = levelFor(map.getZoom());
+    if (l === level) return;
+    var c = map.getContainer();
+    c.classList.remove('z-far', 'z-mid', 'z-near');
+    c.classList.add('z-' + l);
+    level = l;
+    recluster();
+  }
+
+  // Kích thước ô gom nhóm (px) theo mức zoom — gần bằng kích thước marker ở mức đó
+  var CELL = { far: 40, mid: 52, near: 70 };
+
+  function score(e) {
+    return (e.p.id === selectedId ? 1e6 : 0) + e.p.post_count * 10 + (e.p.avg_rating || 0);
+  }
+
+  function recluster() {
+    if (!level) return;
+    var ids = Object.keys(markers);
+    // Toạ độ "pixel thế giới" theo zoom làm tròn xuống → kéo bản đồ không làm nhóm nhảy lung tung
+    var world = 512 * Math.pow(2, Math.floor(map.getZoom()));
+    var cell = CELL[level];
+    var cells = {};
+    ids.forEach(function (id) {
+      var e = markers[id];
+      var mc = maplibregl.MercatorCoordinate.fromLngLat([e.p.lng, e.p.lat]);
+      var key = Math.floor((mc.x * world) / cell) + ':' + Math.floor((mc.y * world) / cell);
+      (cells[key] = cells[key] || []).push(e);
+    });
+    Object.keys(cells).forEach(function (key) {
+      // Quán nổi bật nhất đứng đầu (quán đang chọn luôn đứng đầu nhờ điểm cộng rất lớn)
+      var group = cells[key].sort(function (a, b) { return score(b) - score(a); });
+      var hidden = group.length - 1;
+      group.forEach(function (e, i) {
+        var lead = i === 0;
+        e.el.style.display = lead ? '' : 'none';
+        e.group = lead ? group : null;
+        var fm = e.el.firstElementChild;
+        if (!fm) return;
+        if (lead && hidden > 0) {
+          fm.classList.add('grp');
+          var more = fm.querySelector('.fm-more');
+          if (more) more.textContent = '+' + (hidden > 99 ? 99 : hidden);
+        } else {
+          fm.classList.remove('grp');
+        }
+      });
+    });
+  }
+
+  function zoomIntoGroup(group) {
+    var b = new maplibregl.LngLatBounds();
+    group.forEach(function (e) { b.extend([e.p.lng, e.p.lat]); });
+    map.fitBounds(b, {
+      padding: 80,
+      maxZoom: Math.max(map.getZoom() + 2, 15.5),
+      duration: 600,
+      essential: true
     });
   }
 
@@ -176,6 +273,8 @@ export function buildMapHtml(center: LatLng, zoom: number) {
     send({ type: 'select', id: null });
   });
   map.on('moveend', emitViewport);
+  map.on('zoom', applyLevel);
+  map.on('zoomend', recluster);
   map.on('load', function () {
     // Ưu tiên tên tiếng Việt cho đường/địa danh (mặc định style dùng tên Latin/Anh)
     map.getStyle().layers.forEach(function (layer) {
@@ -183,6 +282,7 @@ export function buildMapHtml(center: LatLng, zoom: number) {
         map.setLayoutProperty(layer.id, 'text-field', ['coalesce', ['get', 'name:vi'], ['get', 'name']]);
       }
     });
+    applyLevel();
     emitViewport();
   });
 
