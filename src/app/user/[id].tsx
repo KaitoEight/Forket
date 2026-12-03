@@ -3,17 +3,10 @@ import { Image } from 'expo-image';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useCallback, useState } from 'react';
-import {
-  ActivityIndicator,
-  Pressable,
-  RefreshControl,
-  ScrollView,
-  StyleSheet,
-  Text,
-  View,
-} from 'react-native';
+import { ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { Text } from '@/components/AppText';
 import { Avatar } from '@/components/Avatar';
 import { IconButton } from '@/components/IconButton';
 import { ScreenHeader } from '@/components/SettingsUI';
@@ -284,7 +277,7 @@ export default function UserProfileScreen() {
         {!isFriend ? (
           <Notice
             icon="lock-closed-outline"
-            text={`Kết bạn với ${user.display_name} để xem các quán bạn ấy đã đi.`}
+            text="Chỉ bạn bè mới xem được"
           />
         ) : !user.share_activity ? (
           <Notice icon="eye-off-outline" text={`${user.display_name} đang ở chế độ riêng tư.`} />

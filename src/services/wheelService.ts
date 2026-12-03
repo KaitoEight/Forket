@@ -1,3 +1,4 @@
+import { setupError } from '../lib/setupError';
 import { supabase } from '../lib/supabase';
 
 export type WheelMode = 'pay' | 'food_elim' | 'food_spin';
@@ -55,7 +56,7 @@ export const WHEEL_MODES: Record<
 const WHEEL_SQL = 'Server chưa bật minigame vòng quay: hãy chạy file SQL 20261115010000_wheel_games.sql trong Supabase.';
 
 function wheelError(e: { code?: string; message?: string }) {
-  if (e.code === 'PGRST202' || e.code === 'PGRST205' || e.code === '42883' || e.code === '42P01') return new Error(WHEEL_SQL);
+  if (e.code === 'PGRST202' || e.code === 'PGRST205' || e.code === '42883' || e.code === '42P01') return setupError(WHEEL_SQL);
   return new Error(e.message ?? String(e));
 }
 
@@ -69,7 +70,7 @@ export async function createWheel(conversationId: string, mode: WheelMode, title
   });
   if (error) {
     // Chưa chạy SQL: thiếu hàm, hoặc ràng buộc loại tin từ chối 'wheel'
-    if (error.message?.includes('messages_kind_check')) throw new Error(WHEEL_SQL);
+    if (error.message?.includes('messages_kind_check')) throw setupError(WHEEL_SQL);
     throw wheelError(error);
   }
   return data as string;

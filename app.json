@@ -7,13 +7,46 @@
     "icon": "./assets/images/icon.png",
     "scheme": "forket",
     "userInterfaceStyle": "automatic",
+    "runtimeVersion": {
+      "policy": "appVersion"
+    },
+    "updates": {
+      "url": "https://u.expo.dev/898ed7c5-d677-4df8-bada-cab2fcedca3b"
+    },
     "ios": {
-      "icon": "./assets/expo.icon"
+      "icon": "./assets/images/icon.png",
+      "bundleIdentifier": "com.flycody.forket",
+      "config": {
+        "usesNonExemptEncryption": false
+      },
+      "infoPlist": {
+        "NSPhotoLibraryAddUsageDescription": "Forket cần quyền lưu ảnh để bạn lưu thẻ check-in vào máy."
+      },
+      "privacyManifests": {
+        "NSPrivacyAccessedAPITypes": [
+          {
+            "NSPrivacyAccessedAPIType": "NSPrivacyAccessedAPICategoryUserDefaults",
+            "NSPrivacyAccessedAPITypeReasons": ["CA92.1"]
+          },
+          {
+            "NSPrivacyAccessedAPIType": "NSPrivacyAccessedAPICategoryFileTimestamp",
+            "NSPrivacyAccessedAPITypeReasons": ["C617.1", "0A2A.1", "3B52.1"]
+          },
+          {
+            "NSPrivacyAccessedAPIType": "NSPrivacyAccessedAPICategorySystemBootTime",
+            "NSPrivacyAccessedAPITypeReasons": ["35F9.1"]
+          },
+          {
+            "NSPrivacyAccessedAPIType": "NSPrivacyAccessedAPICategoryDiskSpace",
+            "NSPrivacyAccessedAPITypeReasons": ["E174.1", "85F4.1"]
+          }
+        ]
+      }
     },
     "android": {
       "package": "com.flycody.forket",
       "adaptiveIcon": {
-        "backgroundColor": "#E6F4FE",
+        "backgroundColor": "#1E5631",
         "foregroundImage": "./assets/images/android-icon-foreground.png",
         "backgroundImage": "./assets/images/android-icon-background.png",
         "monochromeImage": "./assets/images/android-icon-monochrome.png"
@@ -49,15 +82,23 @@
       [
         "expo-location",
         {
-          "locationWhenInUsePermission": "Forket cần vị trí của bạn để ghim và gợi ý quán ăn gần đây."
+          "locationWhenInUsePermission": "Forket cần vị trí của bạn để ghim và gợi ý quán ăn gần đây.",
+          "locationAlwaysAndWhenInUsePermission": "Forket cần vị trí của bạn để ghim và gợi ý quán ăn gần đây.",
+          "locationAlwaysPermission": "Forket cần vị trí của bạn để ghim và gợi ý quán ăn gần đây.",
+          "locationFullAccuracyPermission": "Forket cần vị trí chính xác để tìm đúng quán bạn đang ở.",
+          "motionUsagePermission": "Forket dùng cảm biến chuyển động để nhận biết khi bạn lắc máy."
         }
       ],
       [
         "expo-splash-screen",
         {
-          "backgroundColor": "#FFF7EE",
+          "backgroundColor": "#F6F0E1",
           "image": "./assets/images/splash-icon.png",
-          "imageWidth": 76
+          "imageWidth": 96,
+          "dark": {
+            "backgroundColor": "#17130E",
+            "image": "./assets/images/splash-icon-dark.png"
+          }
         }
       ],
       [
@@ -66,6 +107,13 @@
           "photosPermission": "Forket cần truy cập thư viện ảnh để bạn gửi ảnh món ăn trong tin nhắn.",
           "cameraPermission": "Forket cần camera để bạn chụp và chia sẻ món ăn.",
           "microphonePermission": false
+        }
+      ],
+      "expo-sharing",
+      [
+        "expo-sensors",
+        {
+          "motionPermission": "Forket dùng cảm biến chuyển động để nhận biết khi bạn lắc máy."
         }
       ]
     ],

@@ -12,16 +12,37 @@ Dự án làm cho vui, viết bằng **Expo (React Native)** và dùng **Supabas
   - Lọc theo Đồ ăn / Đồ uống và từng loại (cà phê, bún/phở…), theo ảnh, theo điểm, và theo **quán bạn bè đã đi**.
   - Bấm ảnh trên thẻ quán để xem toàn màn hình. Người ghim quán sửa được tên/địa chỉ/loại, xoá quán khi chưa ai khác dùng, hoặc bỏ quyền quản lý.
 - **Bảng tin**: ảnh của bạn và bạn bè, cập nhật theo realtime. Bạn có thể thả cảm xúc, trả lời ảnh (gửi thẳng vào chat), chụm 2 ngón / chạm đúp để zoom ảnh, và xoá ảnh của mình.
-- **Bạn bè**: kết bạn bằng `@username` hoặc **mã QR** (`forket://add/<mã>`), chặn người dùng.
+- **Bạn bè**: kết bạn bằng `@username`, **mã QR** hoặc **link mời** (`https://forket.expo.app/add/<mã>`), chặn người dùng.
+  - Link mời bấm được trong Zalo / Messenger và mở được cả khi người nhận chưa cài app (mở bản web).
+  - Người nhận chưa đăng nhập: đăng ký / đăng nhập xong sẽ tự mở trang người mời.
 - **Hồ sơ**: ảnh đại diện, bio, 3 tab **Món đã check-in** / **Quán đã lưu** (quán yêu thích) / **Đánh giá**. Thanh trên chỉ có thông báo, thêm bạn và cài đặt. Xem hồ sơ bạn bè và lịch sử quán của họ.
 - **Chat**: chat 1-1 và **chat nhóm** (thành viên nào cũng thêm được bạn bè của mình), gửi ảnh, emoji, gửi **card quán** hoặc **lời rủ đi ăn** kèm vote Đi / Thôi.
 - **Cài đặt & quyền riêng tư**: sửa hồ sơ, đổi mật khẩu, chế độ riêng tư (bạn bè không thấy ảnh, quán đã đi và đánh giá), chỉ cho tìm qua QR, danh sách chặn, xoá tài khoản.
 - **Thông báo**: chuông thông báo trong app (kết bạn, cảm xúc, nhắc tên `@bạn` / `@all` trong nhóm, bảng tính tiền) và **thông báo đẩy** khi app đóng (cần development build + `eas init`, xem bên dưới).
 - Lời rủ đi ăn có thể kèm **giờ hẹn** và nhắc trước 30 phút. Ghi **món + giá** lúc check-in (thẻ quán hiện "Món nên thử"); quán có **giờ mở cửa** và **mức giá**.
 - **Tổng kết năm** (Forket Wrapped) trong Hồ sơ, chia sẻ quán ra ngoài app (Zalo, Messenger…), báo cáo người dùng / ảnh, giới hạn spam lời mời kết bạn.
+- **Nhật ký** (Hồ sơ → Nhật ký):
+  - Lịch tháng hiện ảnh check-in của từng ngày.
+  - **Chuỗi ngày** check-in liên tiếp và kỷ lục. Hôm nay chưa check-in thì chuỗi vẫn giữ tới hết ngày.
+  - Mỗi tháng có số lần check-in, số ngày và tổng chi tiêu (từ giá món ghi lúc check-in).
+  - Chạm một ngày để xem ảnh hôm đó. Ô hôm nay chưa có ảnh sẽ mở camera.
+- **Thẻ chia sẻ check-in**:
+  - Ảnh của mình (ở Bảng tin, Hồ sơ, Nhật ký) xuất thành thẻ ảnh gồm ảnh món, tên quán, món + giá, ngày và logo Forket.
+  - Chia sẻ thẻ sang Zalo, Messenger, Instagram… qua bảng chia sẻ của máy.
+  - Dùng `react-native-view-shot` + `expo-sharing`, cả hai có sẵn trong Expo Go. Bản web không có tính năng này.
+- **Kèo sắp tới**: đầu tab Tin nhắn gom các lời rủ có giờ hẹn trong mọi cuộc trò chuyện, gần nhất trước.
+  - Mỗi kèo hiện quán, giờ, nhóm và số người đi.
+  - Ẩn kèo đã qua hơn 1 tiếng và kèo bạn đã bấm "Thôi".
+  - Chạm để mở chat.
 - **Yêu thích ❤️** (một danh sách duy nhất, riêng tư — chỉ mình xem): nút tim trên thẻ quán và card quán trong chat, chip lọc "Yêu thích" trên bản đồ, xem ở tab "Quán đã lưu" trong Hồ sơ. Bấm "Đi" ở lời rủ cũng tự thêm quán vào đây. Cần đã chạy `20261115000000_must_try.sql`, rồi `20261116000000_merge_wishlist_into_favorites.sql` (chép "Muốn đi" cũ sang).
 - **Hôm nay ăn gì?**: **lắc máy** ở tab Bản đồ (hoặc bấm chip "Hôm nay ăn gì?") để random một quán trong bán kính 1 / 3 / 5km quanh bạn, trong Yêu thích của bạn, và / hoặc trong Yêu thích của một hay nhiều nhóm chat (chọn nhiều nguồn cùng lúc). Cần đã chạy `20261115000000_must_try.sql`.
 - **Minigame vòng quay trong chat** (menu "+" → "Minigame vòng quay"): **Chọn người** (vd: ai trả tiền), **Chọn món — loại dần** (mỗi lần quay loại 1 món, món cuối được chọn), **Chọn món — quay 1 lần**. Mỗi người thêm tối đa 5 món (chặn trùng), trưởng nhóm hoặc người tạo xoá được món của mọi người (cần `20261116010000_wheel_multi_entries.sql`). Server chọn kết quả (không ai quay lại được), mọi máy cùng chạy animation theo realtime. Cần đã chạy `20261115010000_wheel_games.sql`.
+- **An toàn**:
+  - Báo cáo ảnh (⋯ trên ảnh), tin nhắn (giữ lâu) và người dùng (menu trang cá nhân). Ảnh vừa báo cáo biến mất khỏi Bảng tin.
+  - Chặn người dùng ngay từ ảnh của họ.
+  - Lọc từ thô tục ở lời nhắn trên ảnh, tên quán, đánh giá, tên hiển thị và tên nhóm.
+  - Có Điều khoản sử dụng và Chính sách quyền riêng tư (màn đăng ký, Cài đặt).
+- **Quên mật khẩu**: mã 6 số gửi qua email (cần SMTP riêng, xem phần phát hành).
 - **Chế độ tối** theo giao diện của máy (đọc lúc mở app; web luôn dùng nền sáng).
 - **Màn chào**: người mới xem 3 slide giới thiệu; người vừa đăng xuất thấy màn "Chào lại" chỉ cần nhập mật khẩu.
 
@@ -75,7 +96,7 @@ src/
   lib/            # Supabase client, đăng nhập
 supabase/
   migrations/     # schema + RLS, chạy theo thứ tự
-  scripts/        # script dọn dữ liệu chạy 1 lần
+  scripts/        # số liệu sản phẩm, xử lý báo cáo, dọn dữ liệu
 ```
 
 ## Kiểm tra code
@@ -90,6 +111,105 @@ npx expo lint      # lint
 1. Chạy `20261114000000_push_notifications.sql` (bật extension `pg_net`, server tự gọi Expo Push API, không cần Edge Function).
 2. Chạy `npx eas-cli@latest init` một lần để có `projectId`, rồi build bằng `eas build --profile development` (Expo Go trên Android không nhận push từ xa).
 3. Đăng nhập trên máy thật, cho phép thông báo. Token được lưu ở bảng `push_tokens` và gỡ khi đăng xuất.
+
+## Bản web
+
+Bản web chạy tại **https://forket.expo.app** (Expo Hosting, gói miễn phí). Đăng lại sau khi sửa code:
+
+```bash
+npm run deploy:web
+```
+
+- Supabase URL và anon key lấy từ file `.env` lúc chạy lệnh trên.
+- Mỗi lần deploy là một bản mới, bản cũ vẫn giữ trong [dashboard](https://expo.dev/projects/898ed7c5-d677-4df8-bada-cab2fcedca3b/hosting/deployments).
+- Các trang công khai dùng cho App Store / Google Play:
+  - Chính sách quyền riêng tư: `https://forket.expo.app/legal/privacy`
+  - Điều khoản sử dụng: `https://forket.expo.app/legal/terms`
+  - Hỗ trợ (liên hệ, xoá tài khoản): `https://forket.expo.app/support`
+
+## Trước khi phát hành
+
+### Supabase
+
+1. Chạy `20261203000000_store_readiness.sql`. File này làm 4 việc:
+   - Khoá việc liệt kê file trong kho ảnh và giới hạn mỗi ảnh tối đa 5 MB.
+   - Thêm nhật ký lỗi app.
+   - Thêm bảng đếm ngày hoạt động.
+   - Thêm thông báo đẩy cho quản trị viên khi có báo cáo.
+2. Thêm mình làm quản trị viên để nhận push khi có báo cáo. Id lấy ở Authentication → Users:
+   ```sql
+   insert into public.app_admins (user_id) values ('<user-id>') on conflict do nothing;
+   ```
+   Xử lý báo cáo bằng [`supabase/scripts/moderation.sql`](supabase/scripts/moderation.sql). Apple yêu cầu xử lý trong 24 giờ.
+
+   Yêu cầu xoá tài khoản gửi qua email (người dùng không đăng nhập được):
+   - Storage → `photos`: xoá các thư mục `<user-id>`, `thumbs/<user-id>`, `avatars/<user-id>`, `chat/<user-id>`.
+   - Authentication → Users → *Delete user*. Hồ sơ, ảnh, tin nhắn, bạn bè trong database tự xoá theo.
+3. Để chức năng **Quên mật khẩu** gửi được mã:
+   - Authentication → Emails → SMTP Settings: dùng SMTP riêng (Resend, Brevo… đều có gói miễn phí). SMTP mặc định của Supabase chỉ gửi tới email của thành viên trong team.
+   - Authentication → Emails → Templates → *Reset Password*: thêm `{{ .Token }}` vào nội dung email. App dùng mã 6 số, không dùng link.
+4. Authentication → URL Configuration → **Site URL**: đổi thành `https://forket.expo.app`. Mặc định là `localhost`, link trong email (nếu có) sẽ hỏng.
+5. Lưu ý gói miễn phí:
+   - Chỉ có 1 GB lưu ảnh. Xem dung lượng ở mục 6 của `metrics.sql`.
+   - Project tự tạm dừng nếu 7 ngày không có ai dùng.
+   - Khi có người dùng thật nên nâng gói Pro (25 USD/tháng).
+
+### App
+
+1. Môi trường `production` trên EAS phải có `EXPO_PUBLIC_SUPABASE_URL` và `EXPO_PUBLIC_SUPABASE_ANON_KEY`, giống `preview`. Thiếu 2 biến này thì app thoát ngay khi mở.
+2. Email hỗ trợ (`SUPPORT_EMAIL`) và địa chỉ bản web (`WEB_URL`) nằm trong [`src/constants/app.ts`](src/constants/app.ts). Đổi email thì chạy lại `npm run deploy:web` để trang web cập nhật theo.
+
+### App Store Connect
+
+- **Privacy Policy URL**: `https://forket.expo.app/legal/privacy`
+- **Support URL**: `https://forket.expo.app/support`
+- **App Privacy**: khai báo các dữ liệu sau, tất cả đều gắn với tài khoản và không dùng để theo dõi:
+  - Email.
+  - Ảnh và nội dung người dùng tạo (tin nhắn, đánh giá).
+  - Vị trí chính xác.
+  - User ID.
+  - Dữ liệu lỗi.
+  - Tương tác sản phẩm (ngày mở app).
+- **Age Rating**: trả lời *có* nội dung do người dùng tạo và *có* nhắn tin.
+- **App Review → Sign-in information**:
+  - Chuẩn bị 2 tài khoản demo đã kết bạn với nhau, mỗi tài khoản có vài ảnh check-in. Nếu không, người duyệt sẽ chỉ thấy bảng tin trống.
+  - Ghi chú cho người duyệt: ảnh chỉ bạn bè thấy; báo cáo ở ⋯ trên ảnh, giữ lâu tin nhắn hoặc menu trang cá nhân; có chặn người dùng; có lọc từ thô tục; báo cáo được xử lý trong 24 giờ.
+
+### Google Play Console
+
+- **Privacy policy**: `https://forket.expo.app/legal/privacy`
+- **Data safety → Account deletion URL**: `https://forket.expo.app/support` (mục Xoá tài khoản).
+
+### Cập nhật nhanh (OTA)
+
+Lỗi chỉ nằm trong code JS thì sửa xong đẩy thẳng tới máy người dùng, không cần Apple duyệt lại:
+
+```bash
+npx eas-cli@latest update --channel production --environment production --message "Sửa lỗi ..."
+```
+
+Khi thêm hoặc bỏ thư viện có code native, hoặc nâng SDK, phải **tăng `version` trong app.json** rồi build bản mới. Runtime version lấy theo `version`. Nếu không tăng, bản OTA có thể chạy trên bản build cũ thiếu thư viện và làm app lỗi.
+
+### Số liệu
+
+[`supabase/scripts/metrics.sql`](supabase/scripts/metrics.sql) gồm:
+
+- Người dùng hoạt động (DAU/WAU/MAU).
+- Tỉ lệ quay lại theo tuần đăng ký.
+- Tỉ lệ người có từ 3 bạn trở lên.
+- Check-in mỗi tuần.
+- Dung lượng ảnh.
+- Lỗi app trong 7 ngày gần nhất.
+
+## Đưa lên iPhone (TestFlight)
+
+Cần tài khoản [Apple Developer Program](https://developer.apple.com/programs/) (99 USD/năm). Không cần máy Mac vì Expo build trên cloud. Bundle ID iOS là `com.flycody.forket`, trùng package Android.
+
+1. Làm xong mục **Trước khi phát hành** ở trên.
+2. Chạy `npx testflight` rồi đăng nhập Apple khi được hỏi. Lệnh này build bằng profile `production`, tự tạo chứng chỉ và đẩy bản build lên TestFlight. Nếu được hỏi bật Push Notifications thì chọn Yes.
+3. Mời người dùng thử trong App Store Connect → TestFlight:
+   - Nhóm *External* có link công khai. Bản đầu tiên phải chờ Apple duyệt, và cần một tài khoản demo để Apple đăng nhập.
+   - Mỗi bản build dùng được 90 ngày.
 
 ## Kiểm tra quyền truy cập (RLS)
 

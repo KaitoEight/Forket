@@ -2,20 +2,27 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import { router, useFocusEffect } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useCallback, useState } from 'react';
-import { ActivityIndicator, FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, FlatList, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { Text } from '@/components/AppText';
 import { Avatar } from '@/components/Avatar';
 import { GroupAvatar } from '@/components/GroupAvatar';
 import { IconButton } from '@/components/IconButton';
-import { colors, radius, statusBarStyle } from '@/constants/theme';
+import { TabHeader } from '@/components/TabHeader';
+import { EmptyArt } from '@/components/EmptyArt';
+import { colors, radius, shadowSm, statusBarStyle } from '@/constants/theme';
 import { useAuth } from '@/lib/auth';
+import { daysFromToday, formatInviteTime } from '@/lib/inviteTime';
 import {
   fetchConversations,
+  fetchUpcomingInvites,
   getDirectConversation,
   previewText,
   subscribeToMessages,
+  subscribeToVotes,
   type Conversation,
+  type UpcomingInvite,
 } from '@/services/chatService';
 import { timeAgo } from '@/services/postService';
 import { appAlert } from '@/lib/appAlert';
@@ -28,14 +35,20 @@ export default function ChatListScreen() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [opening, setOpening] = useState<string | null>(null);
+  const [upcoming, setUpcoming] = useState<UpcomingInvite[]>([]);
 
-  // Tải lại mỗi khi quay về màn này (VD: vừa đọc xong 1 cuộc trò chuyện) + khi có tin mới
+  // Tải lại mỗi khi quay về màn này (VD: vừa đọc xong 1 cuộc trò chuyện) + khi có tin mới / vote mới
   useFocusEffect(
     useCallback(() => {
       if (!meId) return;
       let active = true;
-      const load = () =>
-        fetchConversations()
+      const loadUpcoming = () =>
+        fetchUpcomingInvites()
+          .then((data) => active && setUpcoming(data))
+          .catch(() => {});
+      const load = () => {
+        loadUpcoming();
+        return fetchConversations()
           .then((data) => {
             if (!active) return;
             setItems(data);
@@ -43,11 +56,14 @@ export default function ChatListScreen() {
           })
           .catch((e) => active && setError(e?.message ?? String(e)))
           .finally(() => active && setLoading(false));
+      };
       load();
       const unsubscribe = subscribeToMessages(() => load());
+      const unsubVotes = subscribeToVotes(() => loadUpcoming());
       return () => {
         active = false;
         unsubscribe();
+        unsubVotes();
       };
     }, [meId])
   );
@@ -73,16 +89,15 @@ export default function ChatListScreen() {
   return (
     <View style={[styles.screen, { paddingTop: insets.top + 8 }]}>
       <StatusBar style={statusBarStyle} />
-      <View style={styles.header}>
-        <View style={styles.brand}>
-          <Ionicons name="chatbubbles" size={20} color={colors.accent} />
-          <Text style={styles.title}>Tin nhắn</Text>
-        </View>
-        <View style={styles.headerActions}>
-          <IconButton icon="people-outline" label="Tạo nhóm" onPress={() => router.push('/chat/new-group')} />
-          <IconButton icon="person-add" label="Kết bạn" onPress={() => router.push('/friends')} />
-        </View>
-      </View>
+      <TabHeader
+        title="Tin nhắn"
+        actions={
+          <>
+            <IconButton icon="people-outline" label="Tạo nhóm" onPress={() => router.push('/chat/new-group')} />
+            <IconButton icon="person-add-outline" label="Kết bạn" onPress={() => router.push('/friends')} />
+          </>
+        }
+      />
 
       {loading ? (
         <ActivityIndicator color={colors.text} style={styles.loader} />
@@ -92,8 +107,8 @@ export default function ChatListScreen() {
         </View>
       ) : items.length === 0 ? (
         <View style={styles.empty}>
-          <Text style={styles.emptyEmoji}>💬</Text>
-          <Text style={styles.emptyText}>Kết bạn để bắt đầu trò chuyện và rủ nhau đi ăn.</Text>
+          <EmptyArt icon="chatbubbles-outline" />
+          <Text style={styles.emptyText}>Chưa có tin nhắn</Text>
           <Pressable style={styles.primaryBtn} onPress={() => router.push('/friends')}>
             <Text style={styles.primaryText}>Tìm bạn bè</Text>
           </Pressable>
@@ -103,6 +118,9 @@ export default function ChatListScreen() {
           data={items}
           keyExtractor={(c) => c.conversation_id ?? `friend-${c.other_id}`}
           contentContainerStyle={{ paddingBottom: 16 }}
+          ListHeaderComponent={
+            upcoming.length > 0 ? <UpcomingPlans invites={upcoming} conversations={items} /> : undefined
+          }
           renderItem={({ item }) => {
             const unread = item.unread > 0;
             // Chỉ dòng bạn bè (chưa có cuộc trò chuyện) mới có trạng thái "đang mở"; nhóm có other_id = null
@@ -160,22 +178,96 @@ export default function ChatListScreen() {
   );
 }
 
+/** Dải "Kèo sắp tới": lời rủ có giờ hẹn trong mọi nhóm / cuộc trò chuyện, gần nhất trước */
+function UpcomingPlans({ invites, conversations }: { invites: UpcomingInvite[]; conversations: Conversation[] }) {
+  const titleOf = (id: string) => conversations.find((c) => c.conversation_id === id)?.title ?? 'Tin nhắn';
+  return (
+    <View style={styles.plans}>
+      <Text style={styles.plansTitle} accessibilityRole="header">
+        Kèo sắp tới
+      </Text>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.plansRow}>
+        {invites.map((u) => {
+          const today = daysFromToday(new Date(u.invite_at)) === 0;
+          const meta = [titleOf(u.conversation_id), u.going > 0 ? `${u.going} người đi` : null]
+            .filter(Boolean)
+            .join(' · ');
+          return (
+            <Pressable
+              key={u.id}
+              style={({ pressed }) => [styles.planCard, pressed && styles.planPressed]}
+              onPress={() => router.push({ pathname: '/chat/[id]', params: { id: u.conversation_id } })}
+            >
+              <View style={styles.planTop}>
+                <Ionicons name="time-outline" size={14} color={today ? colors.accentText : colors.caramelText} />
+                <Text style={[styles.planTime, today && styles.planTimeToday]} numberOfLines={1}>
+                  {formatInviteTime(u.invite_at)}
+                </Text>
+                {u.myChoice === 'go' ? (
+                  <View style={styles.goChip} accessibilityLabel="Bạn đã bấm Đi">
+                    <Ionicons name="checkmark" size={12} color={colors.onAccent} />
+                    <Text style={styles.goText}>Đi</Text>
+                  </View>
+                ) : (
+                  <View style={styles.pendingChip}>
+                    <Text style={styles.pendingText}>Chưa chọn</Text>
+                  </View>
+                )}
+              </View>
+              <Text style={styles.planPlace} numberOfLines={1}>
+                {u.place?.name ?? 'Đi ăn'}
+              </Text>
+              <Text style={styles.planMeta} numberOfLines={1}>
+                {meta}
+              </Text>
+            </Pressable>
+          );
+        })}
+      </ScrollView>
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.bg },
-  flex: { flex: 1, gap: 4 },
-  header: {
+  plans: { paddingTop: 4, paddingBottom: 12, gap: 8 },
+  plansTitle: { color: colors.textMuted, fontSize: 13, fontWeight: '700', paddingHorizontal: 16 },
+  plansRow: { paddingHorizontal: 16, gap: 10 },
+  planCard: {
+    width: 232,
+    gap: 4,
+    padding: 12,
+    borderRadius: radius.md,
+    backgroundColor: colors.surface,
+    ...shadowSm,
+  },
+  planPressed: { opacity: 0.85 },
+  planTop: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  planTime: { flex: 1, color: colors.caramelText, fontSize: 13, fontWeight: '700' },
+  planTimeToday: { color: colors.accentText },
+  planPlace: { color: colors.text, fontSize: 16, lineHeight: 22, fontWeight: '800' },
+  planMeta: { color: colors.textMuted, fontSize: 13 },
+  goChip: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 16,
-    paddingBottom: 8,
+    gap: 2,
+    paddingHorizontal: 8,
+    height: 22,
+    borderRadius: radius.pill,
+    backgroundColor: colors.accent,
   },
-  headerActions: { flexDirection: 'row', gap: 8 },
-  brand: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  title: { color: colors.text, fontSize: 22, fontWeight: '900' },
+  goText: { color: colors.onAccent, fontSize: 12, fontWeight: '800' },
+  pendingChip: {
+    paddingHorizontal: 8,
+    height: 22,
+    justifyContent: 'center',
+    borderRadius: radius.pill,
+    backgroundColor: colors.caramelSoft,
+  },
+  pendingText: { color: colors.caramelText, fontSize: 12, fontWeight: '700' },
+  flex: { flex: 1, gap: 4 },
   loader: { marginTop: 32 },
   empty: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 32, gap: 12 },
-  emptyEmoji: { fontSize: 48 },
   emptyText: { color: colors.textMuted, fontSize: 15, textAlign: 'center', lineHeight: 22 },
   primaryBtn: {
     backgroundColor: colors.accent,

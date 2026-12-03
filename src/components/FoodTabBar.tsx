@@ -2,8 +2,9 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import { router } from 'expo-router';
 import type { BottomTabBarProps } from 'expo-router/js-tabs';
 import { useEffect, useState, type ComponentProps } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, View } from 'react-native';
 
+import { Text } from '@/components/AppText';
 import { colors } from '@/constants/theme';
 import { useUnreadNotifications } from '@/hooks/useUnreadNotifications';
 import { useAuth } from '@/lib/auth';
@@ -126,7 +127,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 6,
   },
   tab: { flex: 1, alignItems: 'center', gap: 3, paddingVertical: 2 },
-  label: { fontSize: 11, fontWeight: '600', color: colors.textMuted },
+  label: { fontSize: 12, fontWeight: '600', color: colors.textMuted },
   labelActive: { color: colors.accent, fontWeight: '800' },
   centerSlot: { flex: 1, alignItems: 'center', gap: 3 },
   checkin: {
@@ -161,5 +162,5 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  badgeText: { color: '#fff', fontSize: 10, fontWeight: '800' },
+  badgeText: { color: colors.onCaramel, fontSize: 11, fontWeight: '800' },
 });

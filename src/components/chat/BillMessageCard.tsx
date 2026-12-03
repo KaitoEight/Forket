@@ -1,7 +1,8 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useMemo } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, View } from 'react-native';
 
+import { Text } from '@/components/AppText';
 import { colors, radius } from '@/constants/theme';
 import { formatMoney } from '@/lib/money';
 import type { BillItem } from '@/services/chatService';
@@ -75,7 +76,7 @@ export function BillMessageCard({
       </View>
 
       {items.length === 0 ? (
-        <Text style={styles.empty}>Chưa có dòng nào. Bấm “Thêm dòng” để ghi.</Text>
+        <Text style={styles.empty}>Chưa có dòng nào</Text>
       ) : (
         items.map((item, i) => {
           const canEdit = isBillOwner || item.created_by === meId;
@@ -192,7 +193,7 @@ const styles = StyleSheet.create({
     backgroundColor: colors.surfaceHigh,
   },
   checkSpacer: { width: 32 },
-  th: { color: colors.textMuted, fontSize: 11, fontWeight: '800', textTransform: 'uppercase' },
+  th: { color: colors.textMuted, fontSize: 12, fontWeight: '800', textTransform: 'uppercase' },
   colPerson: { flex: 1 },
   colAmount: { minWidth: 92, textAlign: 'right' },
   row: { flexDirection: 'row', alignItems: 'center', paddingLeft: 12 },
@@ -230,7 +231,7 @@ const styles = StyleSheet.create({
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: colors.border,
   },
-  perTitle: { color: colors.textMuted, fontSize: 11, fontWeight: '800', textTransform: 'uppercase' },
+  perTitle: { color: colors.textMuted, fontSize: 12, fontWeight: '800', textTransform: 'uppercase' },
   perRow: { flexDirection: 'row', justifyContent: 'space-between', gap: 8 },
   perName: { flex: 1, color: colors.text, fontSize: 13 },
   perAmount: { color: colors.brown, fontWeight: '800', fontSize: 13 },

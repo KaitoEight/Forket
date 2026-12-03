@@ -2,9 +2,10 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import { router, useLocalSearchParams } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useState } from 'react';
-import { ActivityIndicator, FlatList, Pressable, Share, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, FlatList, Pressable, Share, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { Text } from '@/components/AppText';
 import { Avatar } from '@/components/Avatar';
 import { GroupAvatar } from '@/components/GroupAvatar';
 import { ModeStep, type PickedPlace } from '@/components/chat/PlacePickerSheet';
@@ -93,7 +94,7 @@ export default function SharePlaceScreen() {
               <Text style={styles.sectionLabel}>Hoặc gửi trong Forket</Text>
             </View>
           }
-          ListEmptyComponent={<Text style={styles.empty}>Chưa có cuộc trò chuyện nào. Kết bạn trước nhé.</Text>}
+          ListEmptyComponent={<Text style={styles.empty}>Chưa có cuộc trò chuyện</Text>}
           renderItem={({ item }) => (
             <Pressable style={({ pressed }) => [styles.row, pressed && styles.pressed]} onPress={() => setTarget(item)}>
               {item.is_group ? (

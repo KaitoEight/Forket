@@ -1,7 +1,8 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { Text } from '@/components/AppText';
 import { Avatar } from '@/components/Avatar';
 import { colors, radius } from '@/constants/theme';
 import type { Profile } from '@/lib/auth';
@@ -35,7 +36,6 @@ export function FriendFilterSheet({ visible, people, selected, onChange, onClose
               </Pressable>
             )}
           </View>
-          <Text style={styles.sub}>Chỉ hiện bạn bè đang chia sẻ hoạt động.</Text>
           <ScrollView contentContainerStyle={styles.list}>
             {people.length === 0 && <Text style={styles.sub}>Chưa có bạn bè nào.</Text>}
             {people.map((p) => {

@@ -1,8 +1,12 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import type { ComponentProps } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, View } from 'react-native';
 
-import { colors } from '@/constants/theme';
+import { Text } from '@/components/AppText';
+import { colors, isDark, shadowSm } from '@/constants/theme';
+
+/** Cỡ nút tròn chuẩn (thanh tiêu đề). Dùng để căn khoảng trống đối xứng. */
+export const ICON_BUTTON_SIZE = 44;
 
 type Props = {
   icon: ComponentProps<typeof Ionicons>['name'];
@@ -11,25 +15,49 @@ type Props = {
   size?: number;
   color?: string;
   disabled?: boolean;
+  /** Nút to hơn (52px) cho hàng điều khiển camera */
+  large?: boolean;
+  /** Nút nhỏ nền nhạt, không bóng (dùng trong thẻ / bottom sheet) */
+  subtle?: boolean;
   /** Số nhỏ ở góc nút (VD: lời mời kết bạn chưa trả lời); 0 / không có = ẩn */
   badge?: number;
+  badgeTone?: 'caramel' | 'danger';
 };
 
-// Nút tròn nền xám, dùng cho thanh trên và hàng điều khiển camera
-export function IconButton({ icon, label, onPress, size = 22, color = colors.text, disabled, badge }: Props) {
+// Nút tròn nổi nhẹ (không viền, bóng mờ) cho thanh tiêu đề, bản đồ và camera
+export function IconButton({
+  icon,
+  label,
+  onPress,
+  size = 20,
+  color = colors.text,
+  disabled,
+  large,
+  subtle,
+  badge,
+  badgeTone = 'caramel',
+}: Props) {
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={badge ? `${label} (${badge})` : label}
-      hitSlop={8}
+      hitSlop={subtle ? 10 : 6}
       onPress={onPress}
       disabled={disabled}
-      style={({ pressed }) => [styles.btn, (pressed || disabled) && styles.dim]}
+      style={({ pressed }) => [
+        styles.btn,
+        large && styles.large,
+        subtle && styles.subtle,
+        pressed && styles.pressed,
+        disabled && styles.disabled,
+      ]}
     >
       <Ionicons name={icon} size={size} color={color} />
       {!!badge && badge > 0 && (
-        <View style={styles.badge}>
-          <Text style={styles.badgeText}>{badge > 9 ? '9+' : badge}</Text>
+        <View style={[styles.badge, badgeTone === 'danger' && styles.badgeDanger]} pointerEvents="none">
+          <Text style={[styles.badgeText, badgeTone === 'danger' && styles.badgeTextDanger]}>
+            {badge > 9 ? '9+' : badge}
+          </Text>
         </View>
       )}
     </Pressable>
@@ -38,27 +66,44 @@ export function IconButton({ icon, label, onPress, size = 22, color = colors.tex
 
 const styles = StyleSheet.create({
   btn: {
-    width: 52,
-    height: 52,
-    borderRadius: 26,
+    width: ICON_BUTTON_SIZE,
+    height: ICON_BUTTON_SIZE,
+    borderRadius: ICON_BUTTON_SIZE / 2,
     backgroundColor: colors.surface,
-    borderWidth: 1,
+    // Nền tối: bóng không thấy → dùng viền mảnh
+    borderWidth: isDark ? StyleSheet.hairlineWidth : 0,
     borderColor: colors.border,
     alignItems: 'center',
     justifyContent: 'center',
+    ...shadowSm,
   },
-  dim: { opacity: 0.5 },
+  large: { width: 52, height: 52, borderRadius: 26 },
+  subtle: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: colors.surfaceHigh,
+    borderWidth: 0,
+    shadowOpacity: 0,
+    elevation: 0,
+  },
+  pressed: { transform: [{ scale: 0.94 }], opacity: 0.85 },
+  disabled: { opacity: 0.45 },
   badge: {
     position: 'absolute',
-    top: -2,
-    right: -2,
-    minWidth: 20,
-    height: 20,
-    borderRadius: 10,
-    paddingHorizontal: 5,
+    top: -3,
+    right: -3,
+    minWidth: 18,
+    height: 18,
+    borderRadius: 9,
+    paddingHorizontal: 4,
     backgroundColor: colors.caramel,
+    borderWidth: 2,
+    borderColor: colors.bg,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  badgeText: { color: colors.onPhoto, fontSize: 11, fontWeight: '800' },
+  badgeDanger: { backgroundColor: colors.danger },
+  badgeText: { color: colors.onCaramel, fontSize: 11, lineHeight: 13, fontWeight: '800' },
+  badgeTextDanger: { color: colors.onAccent },
 });

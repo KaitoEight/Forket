@@ -2,6 +2,8 @@ import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
 import { router } from 'expo-router';
 
 import { requireUserId } from '../lib/auth';
+import { cleanText } from '../lib/profanity';
+import { setupError } from '../lib/setupError';
 import { supabase } from '../lib/supabase';
 import { readBytes } from './postService';
 import { uploadSquareImage } from './profileService';
@@ -10,7 +12,7 @@ const NEEDS_CHAT_SQL =
   'Server chưa bật chat nhóm: hãy chạy file SQL 20261112020000_group_chat.sql trong Supabase.';
 
 function chatError(e: { code?: string; message?: string }) {
-  if (e.code === 'PGRST202' || e.code === '42703' || e.code === 'PGRST204') return new Error(NEEDS_CHAT_SQL);
+  if (e.code === 'PGRST202' || e.code === '42703' || e.code === 'PGRST204') return setupError(NEEDS_CHAT_SQL);
   return new Error(e.message ?? String(e));
 }
 
@@ -200,7 +202,7 @@ export async function sendMessage(
   } catch (e: any) {
     // Chưa chạy SQL nhắc tên → báo rõ thay vì "Could not find column"
     if (row.mentions && /mention/i.test(String(e?.message))) {
-      throw new Error('Server chưa bật nhắc tên: hãy chạy file SQL 20261113000000_notifications_mentions.sql trong Supabase.');
+      throw setupError('Server chưa bật nhắc tên: hãy chạy file SQL 20261113000000_notifications_mentions.sql trong Supabase.');
     }
     throw e;
   }
@@ -231,7 +233,7 @@ export async function sendPlaceMessage(
     return await insertMessage(row);
   } catch (e: any) {
     if (row.invite_at && /invite_at/i.test(String(e?.message))) {
-      throw new Error('Server chưa bật giờ hẹn: hãy chạy file SQL 20261114010000_wishlist_invite_time.sql trong Supabase.');
+      throw setupError('Server chưa bật giờ hẹn: hãy chạy file SQL 20261114010000_wishlist_invite_time.sql trong Supabase.');
     }
     throw e;
   }
@@ -290,7 +292,7 @@ export async function countUnreadMessages() {
 // ---------- Nhóm ----------
 
 export async function createGroup(name: string, memberIds: string[]) {
-  const { data, error } = await supabase.rpc('create_group', { group_name: name, member_ids: memberIds });
+  const { data, error } = await supabase.rpc('create_group', { group_name: cleanText(name), member_ids: memberIds });
   if (error) throw chatError(error);
   return data as string;
 }
@@ -314,14 +316,14 @@ export async function setGroupAvatar(
   const { error } = await supabase.rpc('set_group_avatar', { conv: conversationId, url });
   if (error) {
     if (error.code === 'PGRST202') {
-      throw new Error('Server chưa bật ảnh nhóm: hãy chạy file SQL 20261112030000_group_avatar.sql trong Supabase.');
+      throw setupError('Server chưa bật ảnh nhóm: hãy chạy file SQL 20261112030000_group_avatar.sql trong Supabase.');
     }
     throw chatError(error);
   }
 }
 
 export async function renameGroup(conversationId: string, name: string) {
-  const { error } = await supabase.rpc('rename_group', { conv: conversationId, group_name: name });
+  const { error } = await supabase.rpc('rename_group', { conv: conversationId, group_name: cleanText(name) });
   if (error) throw chatError(error);
 }
 
@@ -343,7 +345,7 @@ export type BillItem = {
 const BILL_SQL = 'Server chưa bật bảng tính tiền: hãy chạy file SQL 20261112040000_bill_split.sql trong Supabase.';
 
 function billError(e: { code?: string; message?: string }) {
-  if (e.code === '42P01' || e.code === 'PGRST205') return new Error(BILL_SQL);
+  if (e.code === '42P01' || e.code === 'PGRST205') return setupError(BILL_SQL);
   if (e.code === '42501') return new Error('Bạn không có quyền sửa dòng này.');
   return new Error(e.message ?? String(e));
 }
@@ -354,7 +356,7 @@ export async function sendBillMessage(conversationId: string, title: string) {
     return await insertMessage({ conversation_id: conversationId, kind: 'bill', body: title.trim() || 'Tính tiền' });
   } catch (e: any) {
     // Chưa chạy migration → ràng buộc kind từ chối loại tin 'bill'
-    if (String(e?.message).includes('messages_kind_check')) throw new Error(BILL_SQL);
+    if (String(e?.message).includes('messages_kind_check')) throw setupError(BILL_SQL);
     throw e;
   }
 }
@@ -383,7 +385,7 @@ const BILL_PAID_SQL =
 export async function setBillItemPaid(itemId: string, paid: boolean) {
   const { error } = await supabase.rpc('set_bill_item_paid', { item: itemId, is_paid: paid });
   if (error) {
-    if (error.code === 'PGRST202') throw new Error(BILL_PAID_SQL);
+    if (error.code === 'PGRST202') throw setupError(BILL_PAID_SQL);
     throw new Error(error.message);
   }
 }
@@ -392,7 +394,7 @@ export async function setBillItemPaid(itemId: string, paid: boolean) {
 export async function renameBill(messageId: string, title: string) {
   const { error } = await supabase.rpc('rename_bill', { msg: messageId, new_title: title });
   if (error) {
-    if (error.code === 'PGRST202') throw new Error(BILL_PAID_SQL);
+    if (error.code === 'PGRST202') throw setupError(BILL_PAID_SQL);
     throw new Error(error.message);
   }
 }
@@ -466,6 +468,44 @@ export async function castVote(messageId: string, choice: 'go' | 'no', current: 
   if (error) throw chatError(error);
 }
 
+// ---------- Kèo sắp tới: lời rủ có giờ hẹn trong mọi cuộc trò chuyện của tôi ----------
+
+export type UpcomingInvite = {
+  id: string;
+  conversation_id: string;
+  sender_id: string;
+  invite_at: string;
+  place: { id: string; name: string } | null;
+  /** Số người bấm "Đi" */
+  going: number;
+  myChoice: 'go' | 'no' | null;
+};
+
+/** Lời rủ chưa tới giờ (hoặc mới qua chưa tới 1 tiếng), bỏ những kèo tôi đã bấm "Thôi". RLS tự lọc theo thành viên. */
+export async function fetchUpcomingInvites(limit = 10): Promise<UpcomingInvite[]> {
+  const me = await requireUserId();
+  const since = new Date(Date.now() - 60 * 60 * 1000).toISOString();
+  const { data, error } = await supabase
+    .from('messages')
+    .select('id, conversation_id, sender_id, invite_at, place:places(id, name)')
+    .eq('kind', 'invite')
+    .gte('invite_at', since)
+    .order('invite_at', { ascending: true })
+    .limit(limit);
+  // Server chưa có cột giờ hẹn → chưa có kèo nào
+  if (error?.code === '42703') return [];
+  if (error) throw chatError(error);
+  const rows = (data ?? []) as unknown as Omit<UpcomingInvite, 'going' | 'myChoice'>[];
+  const votes = await fetchVotes(rows.map((r) => r.id)).catch(() => [] as Vote[]);
+  return rows
+    .map((r) => ({
+      ...r,
+      going: votes.filter((v) => v.message_id === r.id && v.choice === 'go').length,
+      myChoice: votes.find((v) => v.message_id === r.id && v.user_id === me)?.choice ?? null,
+    }))
+    .filter((r) => r.myChoice !== 'no');
+}
+
 // ---------- Realtime ----------
 
 /** Lắng nghe tin nhắn mới trong mọi cuộc trò chuyện của tôi (RLS tự lọc). Trả về hàm huỷ. */
@@ -512,7 +552,7 @@ export function subscribeToVotes(onChange: (messageId: string | null) => void) {
 }
 
 export function previewText(c: Pick<Conversation, 'last_body' | 'last_kind' | 'last_post_id' | 'last_image_url' | 'last_at'>) {
-  if (!c.last_at) return 'Nhắn tin cho bạn này nhé 👋';
+  if (!c.last_at) return 'Chưa có tin nhắn';
   if (c.last_kind === 'bill') return `🧾 ${c.last_body?.trim() || 'Bảng tính tiền'}`;
   if (c.last_kind === 'wheel') return `🎡 ${c.last_body?.trim() || 'Vòng quay'}`;
   if (c.last_kind === 'invite') return '🍽️ Rủ đi ăn';

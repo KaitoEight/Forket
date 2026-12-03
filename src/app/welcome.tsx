@@ -8,18 +8,20 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
-  Text,
-  TextInput,
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { Text, TextInput } from '@/components/AppText';
 import { Avatar } from '@/components/Avatar';
 import { Onboarding } from '@/components/Onboarding';
 import { colors, radius, statusBarStyle } from '@/constants/theme';
 import { signIn } from '@/lib/auth';
 import { forgetLastAccount, getLastAccount, type LastAccount } from '@/lib/lastAccount';
 import { appAlert } from '@/lib/appAlert';
+import { pageMeta } from '@/lib/pageMeta';
+
+export const generateMetadata = pageMeta('Forket');
 
 /**
  * Màn đầu tiên khi chưa đăng nhập:
@@ -121,7 +123,6 @@ function WelcomeBack({ account, onForget }: { account: LastAccount; onForget: ()
           <Avatar name={account.display_name} seed={account.username} uri={account.avatar_url} size={96} />
         </View>
         <Text style={styles.hello}>Chào lại, {firstName}</Text>
-        <Text style={styles.sub}>Hôm nay ăn gì? Bạn bè đang chờ review của bạn đó.</Text>
 
         <View style={styles.accountPill}>
           <Ionicons name="mail-outline" size={15} color={colors.textMuted} />
@@ -157,6 +158,12 @@ function WelcomeBack({ account, onForget }: { account: LastAccount; onForget: ()
             <Text style={styles.link}>Tạo tài khoản mới</Text>
           </Pressable>
         </View>
+        <Pressable
+          onPress={() => router.push({ pathname: '/reset-password', params: { email: account.email } })}
+          hitSlop={8}
+        >
+          <Text style={styles.link}>Quên mật khẩu?</Text>
+        </Pressable>
         <Pressable onPress={confirmForget} hitSlop={8}>
           <Text style={styles.forget}>Quên tài khoản này trên máy</Text>
         </Pressable>
@@ -197,7 +204,6 @@ const styles = StyleSheet.create({
   brandText: { color: colors.text, fontSize: 20, fontWeight: '900' },
   avatarRing: { padding: 5, borderRadius: 60, borderWidth: 3, borderColor: colors.accent },
   hello: { color: colors.text, fontSize: 28, fontWeight: '900', marginTop: 8 },
-  sub: { color: colors.textMuted, fontSize: 15, textAlign: 'center', lineHeight: 21 },
   accountPill: {
     flexDirection: 'row',
     alignItems: 'center',

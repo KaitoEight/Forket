@@ -1,4 +1,5 @@
 import { requireUserId, type Profile } from '../lib/auth';
+import { setupError } from '../lib/setupError';
 import { supabase } from '../lib/supabase';
 
 export type Relation = 'none' | 'friends' | 'outgoing' | 'incoming';
@@ -96,7 +97,7 @@ export async function findUserByCode(code: string): Promise<Profile | null> {
   const { data, error } = await supabase.rpc('find_user_by_code', { code });
   if (error) {
     if (error.code === 'PGRST202') {
-      throw new Error('Server chưa bật mã QR: hãy chạy file SQL 20261112000000_profile_privacy.sql trong Supabase.');
+      throw setupError('Server chưa bật mã QR: hãy chạy file SQL 20261112000000_profile_privacy.sql trong Supabase.');
     }
     throw error;
   }
@@ -131,7 +132,7 @@ export async function blockUser(userId: string) {
   const { error } = await supabase.rpc('block_user', { target: userId });
   if (error) {
     if (error.code === 'PGRST202') {
-      throw new Error('Server chưa bật tính năng chặn: hãy chạy file SQL 20261112000000_profile_privacy.sql.');
+      throw setupError('Server chưa bật tính năng chặn: hãy chạy file SQL 20261112000000_profile_privacy.sql.');
     }
     throw error;
   }

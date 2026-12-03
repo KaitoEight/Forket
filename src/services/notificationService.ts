@@ -4,6 +4,7 @@ import type Ionicons from '@expo/vector-icons/Ionicons';
 
 import { formatMoney } from '../lib/money';
 import { requireUserId } from '../lib/auth';
+import { setupError } from '../lib/setupError';
 import { supabase } from '../lib/supabase';
 
 export type NotificationType =
@@ -44,7 +45,7 @@ export async function fetchNotifications(limit = 100): Promise<AppNotification[]
     .order('created_at', { ascending: false })
     .limit(limit);
   if (error) {
-    if (error.code === 'PGRST205' || error.code === '42P01' || error.code === 'PGRST200') throw new Error(NEEDS_SQL);
+    if (error.code === 'PGRST205' || error.code === '42P01' || error.code === 'PGRST200') throw setupError(NEEDS_SQL);
     throw error;
   }
   return (data ?? []) as unknown as AppNotification[];

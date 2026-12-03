@@ -6,12 +6,11 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
-  Text,
-  TextInput,
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { Text, TextInput } from '@/components/AppText';
 import { TagPicker } from '@/components/TagPicker';
 import { colors, radius } from '@/constants/theme';
 import {
@@ -98,7 +97,7 @@ export function PlaceEditSheet({ place, info, isOwner, onClose, onSaved }: Props
             <Text style={styles.label}>Loại quán</Text>
             <TagPicker value={tags} onChange={setTags} />
 
-            <Text style={styles.label}>Giờ mở cửa (không bắt buộc)</Text>
+            <Text style={styles.label}>Giờ mở cửa</Text>
             <TextInput
               style={styles.input}
               value={hours}
@@ -108,7 +107,7 @@ export function PlaceEditSheet({ place, info, isOwner, onClose, onSaved }: Props
               maxLength={80}
             />
 
-            <Text style={styles.label}>Mức giá mỗi người (không bắt buộc)</Text>
+            <Text style={styles.label}>Mức giá / người</Text>
             <View style={styles.levels}>
               {PRICE_LEVELS.map((p) => {
                 const on = level === p.level;

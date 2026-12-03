@@ -3,6 +3,7 @@ import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
 import { Platform } from 'react-native';
 
 import { requireUserId } from '../lib/auth';
+import { cleanText } from '../lib/profanity';
 import type { Reaction } from './reactionService';
 import { supabase } from '../lib/supabase';
 
@@ -92,11 +93,11 @@ export async function createPost(input: {
     created_by: userId,
     image_url: imageUrl,
     thumb_url: thumbUrl,
-    caption: input.caption.trim() || null,
+    caption: cleanText(input.caption).trim() || null,
     place_id: input.placeId,
     lat: input.lat,
     lng: input.lng,
-    dish: input.dish?.trim() || null,
+    dish: cleanText(input.dish ?? '').trim() || null,
     price: input.price ?? null,
   };
   // Server chưa chạy migration thêm cột (thumb_url, dish, price) → bỏ cột thiếu và lưu tiếp
@@ -166,7 +167,7 @@ export function subscribeToNewPosts(onPost: (post: Post) => void) {
 }
 
 /** Đường dẫn file trong bucket từ public URL (…/object/public/photos/<path>) */
-function storagePathFromUrl(url: string) {
+export function storagePathFromUrl(url: string) {
   const marker = `/object/public/${BUCKET}/`;
   const i = url.indexOf(marker);
   return i === -1 ? null : decodeURIComponent(url.slice(i + marker.length).split('?')[0]);

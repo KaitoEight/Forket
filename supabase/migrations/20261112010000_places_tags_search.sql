@@ -10,15 +10,8 @@ alter table public.places add column if not exists tags text[] not null default 
 alter table public.places add column if not exists search_key text;
 
 alter table public.places drop constraint if exists places_tags_check;
-alter table public.places add constraint places_tags_check check (
-  cardinality(tags) <= 3
-  and tags <@ array[
-    -- Đồ ăn
-    'bun_pho', 'com', 'banh_mi', 'lau_nuong', 'an_vat', 'hai_san', 'chay', 'mon_au', 'mon_a',
-    -- Đồ uống
-    'ca_phe', 'tra_sua', 'tra_nuoc_ep', 'bia_bar', 'trang_mieng'
-  ]::text[]
-);
+-- Loại hợp lệ được kiểm tra bằng trigger theo bảng place_tags (20261113010000_place_categories.sql)
+alter table public.places add constraint places_tags_check check (cardinality(tags) <= 3);
 
 -- "Bún Bò Cô Ba" → "bun bo co ba"
 create or replace function public.place_search_key(name text)

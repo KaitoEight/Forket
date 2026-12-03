@@ -64,7 +64,7 @@ export function Wheel({
           ) : n === 1 ? (
             <>
               <Circle cx={c} cy={c} r={r} fill={sliceColor(0, 1)} />
-              <SvgText x={c} y={c + 5} fill={colors.onPhoto} fontSize={16} fontWeight="800" textAnchor="middle">
+              <SvgText x={c} y={c + 5} fill={colors.onPhoto} fontSize={16} fontFamily="BeVietnamPro_800ExtraBold" textAnchor="middle">
                 {shorten(segments[0].label, 16)}
               </SvgText>
             </>
@@ -82,7 +82,7 @@ export function Wheel({
                     y={t.y + fontSize / 3}
                     fill={colors.onPhoto}
                     fontSize={fontSize}
-                    fontWeight="800"
+                    fontFamily="BeVietnamPro_800ExtraBold"
                     textAnchor="end"
                     transform={`rotate(${mid - 90} ${t.x} ${t.y})`}
                   >

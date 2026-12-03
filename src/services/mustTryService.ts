@@ -1,3 +1,4 @@
+import { setupError } from '../lib/setupError';
 import { supabase } from '../lib/supabase';
 import { createPlaceListStore } from './placeListStore';
 
@@ -22,7 +23,7 @@ export async function fetchGroupMustTry(conversationId: string): Promise<{ place
   const { data, error } = await supabase.rpc('group_must_try', { conv: conversationId });
   if (error) {
     if (error.code === 'PGRST202' || error.code === '42883') {
-      throw new Error('Server chưa bật "Yêu thích": hãy chạy file SQL 20261115000000_must_try.sql trong Supabase.');
+      throw setupError('Server chưa bật "Yêu thích": hãy chạy file SQL 20261115000000_must_try.sql trong Supabase.');
     }
     throw new Error(error.message);
   }

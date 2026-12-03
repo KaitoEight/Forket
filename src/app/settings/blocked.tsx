@@ -1,13 +1,15 @@
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { Text } from '@/components/AppText';
 import { Avatar } from '@/components/Avatar';
 import { ScreenHeader } from '@/components/SettingsUI';
 import { colors, radius, statusBarStyle } from '@/constants/theme';
 import { fetchBlockedUsers, unblockUser, type Profile } from '@/services/friendService';
 import { appAlert } from '@/lib/appAlert';
+import { setupError } from '@/lib/setupError';
 
 export default function BlockedScreen() {
   const insets = useSafeAreaInsets();
@@ -49,7 +51,7 @@ export default function BlockedScreen() {
           {error ? (
             <Text style={styles.empty}>
               {error.includes('get_blocked_users')
-                ? 'Server chưa bật tính năng chặn: hãy chạy file SQL 20261112000000_profile_privacy.sql.'
+                ? setupError('Server chưa bật tính năng chặn: hãy chạy file SQL 20261112000000_profile_privacy.sql.').message
                 : `Không tải được: ${error}`}
             </Text>
           ) : users.length === 0 ? (

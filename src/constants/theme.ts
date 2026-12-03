@@ -9,16 +9,19 @@ const light = {
   border: '#E2D5B8',
   overlay: 'rgba(36,26,18,0.5)', // nền mờ đè lên ảnh
   text: '#241A12', // nâu đen
-  textMuted: '#7A6650',
+  textMuted: '#6E5B46', // ≥4.5:1 trên cả bg lẫn surfaceHigh
   onPhoto: '#FFFFFF', // chữ / icon đè lên ảnh
 
   accent: '#1E5631', // xanh lá dong — màu chính (nút, tab đang chọn)
   accentDark: '#133A21',
   accentSoft: '#DCEBD9', // lá non — chip đang chọn, nền nhạt
+  accentText: '#1E5631', // chữ / icon xanh trên nền accentSoft
   onAccent: '#FFFFFF',
 
   caramel: '#C8892E', // điểm nhấn: nút phụ, huy hiệu, sao
   caramelSoft: '#F5E3C3',
+  caramelText: '#8A5A14', // chữ caramel đậm hơn để đọc được trên nền kem (5.2:1)
+  onCaramel: '#241A12', // chữ trên nền caramel (huy hiệu) — trắng chỉ đạt 3:1
   brown: '#6B4423', // nước màu — nút tối, chữ đậm
   star: '#C8892E',
 
@@ -45,10 +48,13 @@ const dark: Palette = {
   accent: '#3A9158',
   accentDark: '#2A6C41',
   accentSoft: '#1F3526',
+  accentText: '#6BC283', // xanh sáng hơn để đọc được trên nền tối (6:1)
   onAccent: '#FFFFFF',
 
   caramel: '#D9A04A',
   caramelSoft: '#3A2D17',
+  caramelText: '#D9A04A',
+  onCaramel: '#241A12',
   brown: '#9C6B3A',
   star: '#D9A04A',
 
@@ -67,13 +73,41 @@ export const isDark = Platform.OS !== 'web' && Appearance.getColorScheme() === '
 
 export const colors: Palette = isDark ? dark : light;
 
+/** Bảng màu sáng cố định: ảnh xuất ra ngoài app (thẻ chia sẻ) trông giống nhau dù máy đang ở chế độ tối */
+export const lightColors: Palette = light;
+
 /** Màu chữ thanh trạng thái: nền sáng → chữ tối, nền tối → chữ sáng */
 export const statusBarStyle = isDark ? 'light' : 'dark';
 
+/** Khoảng cách theo bước 4 */
+export const space = { xs: 4, sm: 8, md: 12, lg: 16, xl: 24, xxl: 32 } as const;
+
 export const radius = {
+  sm: 10, // thumbnail nhỏ, ô icon
+  md: 14, // ô nhập, nút vuông
+  card: 20, // thẻ
+  sheet: 28, // mép trên bottom sheet
   viewfinder: 32,
-  card: 20,
   pill: 999,
+} as const;
+
+/** Cỡ chữ + độ đậm dùng chung (font Be Vietnam Pro tự chọn theo fontWeight) */
+export const type = {
+  display: { fontSize: 28, lineHeight: 34, fontWeight: '800' },
+  title: { fontSize: 20, lineHeight: 26, fontWeight: '800' },
+  headline: { fontSize: 17, lineHeight: 23, fontWeight: '700' },
+  body: { fontSize: 15, lineHeight: 21, fontWeight: '400' },
+  label: { fontSize: 13, lineHeight: 18, fontWeight: '600' },
+  caption: { fontSize: 12, lineHeight: 16, fontWeight: '500' },
+} as const;
+
+/** Bóng rất nhẹ cho nút tròn, chip nổi trên bản đồ */
+export const shadowSm = {
+  shadowColor: '#3B2A14',
+  shadowOpacity: isDark ? 0.35 : 0.1,
+  shadowRadius: 6,
+  shadowOffset: { width: 0, height: 2 },
+  elevation: 2,
 } as const;
 
 /** Bóng đổ nhẹ cho thẻ trên nền sáng */

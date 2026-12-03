@@ -7,13 +7,13 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
-  Text,
-  TextInput,
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { Text, TextInput } from '@/components/AppText';
 import { IconButton } from '@/components/IconButton';
+import { BrandMark } from '@/components/BrandMark';
 import { colors, radius, statusBarStyle } from '@/constants/theme';
 import { signIn, signUp } from '@/lib/auth';
 import { appAlert } from '@/lib/appAlert';
@@ -77,7 +77,7 @@ export default function SignInScreen() {
         <View style={styles.backRow}>
           {router.canGoBack() && <IconButton icon="chevron-back" label="Quay lại" onPress={() => router.back()} />}
         </View>
-        <Text style={styles.logo}>🍜</Text>
+        <BrandMark size={72} />
         <Text style={styles.title}>Forket</Text>
         <Text style={styles.subtitle}>Review chân thật, từ bạn bè</Text>
 
@@ -149,6 +149,28 @@ export default function SignInScreen() {
               <Text style={styles.submitText}>{isSignUp ? 'Tạo tài khoản' : 'Đăng nhập'}</Text>
             )}
           </Pressable>
+
+          {isSignUp ? (
+            <Text style={styles.consent}>
+              Khi tạo tài khoản, bạn đồng ý với{' '}
+              <Text style={styles.consentLink} onPress={() => router.push('/legal/terms')}>
+                Điều khoản sử dụng
+              </Text>{' '}
+              và{' '}
+              <Text style={styles.consentLink} onPress={() => router.push('/legal/privacy')}>
+                Chính sách quyền riêng tư
+              </Text>
+              .
+            </Text>
+          ) : (
+            <Pressable
+              style={styles.forgot}
+              hitSlop={8}
+              onPress={() => router.push({ pathname: '/reset-password', params: { email: email.trim() } })}
+            >
+              <Text style={styles.forgotText}>Quên mật khẩu?</Text>
+            </Pressable>
+          )}
         </View>
       </ScrollView>
     </KeyboardAvoidingView>
@@ -179,7 +201,6 @@ const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.bg },
   content: { paddingHorizontal: 24, alignItems: 'center' },
   backRow: { alignSelf: 'stretch', height: 52, marginBottom: 8 },
-  logo: { fontSize: 56 },
   title: { color: colors.text, fontSize: 34, fontWeight: '900', marginTop: 8 },
   subtitle: { color: colors.textMuted, fontSize: 15, marginTop: 6, textAlign: 'center' },
   tabs: {
@@ -221,4 +242,8 @@ const styles = StyleSheet.create({
   },
   submitText: { color: colors.onAccent, fontWeight: '800', fontSize: 16 },
   dim: { opacity: 0.7 },
+  consent: { color: colors.textMuted, fontSize: 13, lineHeight: 19, textAlign: 'center' },
+  consentLink: { color: colors.accent, fontWeight: '700' },
+  forgot: { alignSelf: 'center', paddingVertical: 4 },
+  forgotText: { color: colors.accent, fontWeight: '700', fontSize: 14 },
 });

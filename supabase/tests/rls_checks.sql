@@ -6,7 +6,8 @@
 --   • "FAILED: <tên kiểm tra>"                → có kiểm tra không đạt, tên cho biết quy tắc nào bị hở
 --
 -- Các tình huống: bạn bè / người lạ / tắt chia sẻ hoạt động / chặn nhau / tin nhắn riêng / bảng riêng tư /
--- Must try của nhóm / vòng quay minigame (cần đã chạy 20261115000000_must_try.sql và 20261115010000_wheel_games.sql).
+-- Must try của nhóm / vòng quay minigame (cần đã chạy 20261115000000_must_try.sql và 20261115010000_wheel_games.sql) /
+-- nhật ký lỗi, ngày hoạt động, kho ảnh (cần đã chạy 20261203000000_store_readiness.sql).
 -- Chạy lại sau mỗi lần thêm bảng hoặc sửa policy.
 
 do $$
@@ -147,6 +148,48 @@ begin
   execute 'set local role authenticated';
   select count(*) into n from public.reports;
   if n <> 0 then raise exception 'FAILED: người bị báo cáo thấy được báo cáo (thấy % báo cáo)', n; end if;
+
+  -- Nhật ký lỗi, ngày hoạt động, danh sách quản trị: app chỉ ghi qua hàm, không đọc được
+  -- (cần đã chạy 20261203000000_store_readiness.sql)
+  perform public.log_app_error('rls test', null, null, 'test', null);
+  perform public.mark_active();
+  execute 'reset role';
+  select count(*) into n from public.app_errors where user_id = a and message = 'rls test';
+  if n <> 1 then raise exception 'FAILED: log_app_error không ghi được lỗi (% dòng)', n; end if;
+  select count(*) into n from public.user_days where user_id = a;
+  if n <> 1 then raise exception 'FAILED: mark_active không ghi được ngày hoạt động (% dòng)', n; end if;
+  perform set_config('request.jwt.claims', json_build_object('sub', a, 'role', 'authenticated')::text, true);
+  execute 'set local role authenticated';
+  select count(*) into n from public.app_errors;
+  if n <> 0 then raise exception 'FAILED: nhật ký lỗi bị lộ (thấy % dòng)', n; end if;
+  select count(*) into n from public.user_days;
+  if n <> 0 then raise exception 'FAILED: ngày hoạt động bị lộ (thấy % dòng)', n; end if;
+  select count(*) into n from public.app_admins;
+  if n <> 0 then raise exception 'FAILED: danh sách quản trị bị lộ (thấy % dòng)', n; end if;
+  denied := false;
+  begin
+    insert into public.app_admins (user_id) values (a);
+  exception when others then denied := true;
+  end;
+  if not denied then raise exception 'FAILED: người dùng tự thêm mình làm quản trị được'; end if;
+
+  -- Kho ảnh: không liệt kê được file của người khác (ảnh vẫn mở được bằng link công khai)
+  execute 'reset role';
+  begin
+    insert into storage.objects (bucket_id, name, owner_id) values ('photos', b || '/rls-test.jpg', b::text);
+  exception when others then
+    raise notice 'Bỏ qua kiểm tra liệt kê kho ảnh: %', sqlerrm;
+  end;
+  perform set_config('request.jwt.claims', json_build_object('sub', a, 'role', 'authenticated')::text, true);
+  execute 'set local role authenticated';
+  select count(*) into n from storage.objects where bucket_id = 'photos' and name = b || '/rls-test.jpg';
+  if n <> 0 then raise exception 'FAILED: liệt kê được ảnh của người khác trong kho'; end if;
+  denied := false;
+  begin
+    insert into storage.objects (bucket_id, name, owner_id) values ('photos', b || '/gia-mao.jpg', a::text);
+  exception when others then denied := true;
+  end;
+  if not denied then raise exception 'FAILED: upload được ảnh vào thư mục của người khác'; end if;
 
   -- ======================================================
   -- 5b. MUST TRY + VÒNG QUAY TRONG NHÓM CHAT

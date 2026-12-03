@@ -3,18 +3,10 @@ import * as ImagePicker from 'expo-image-picker';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useCallback, useState } from 'react';
-import {
-  ActivityIndicator,
-  Modal,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
-} from 'react-native';
+import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { Text, TextInput } from '@/components/AppText';
 import { Avatar } from '@/components/Avatar';
 import { FriendSelectList } from '@/components/chat/FriendSelectList';
 import { GroupAvatar } from '@/components/GroupAvatar';
@@ -302,7 +294,6 @@ export default function GroupInfoScreen() {
           <Pressable style={styles.flex} onPress={() => setAdding(false)} />
           <View style={[styles.sheet, { paddingBottom: insets.bottom + 16 }]}>
             <Text style={styles.dialogTitle}>Thêm vào nhóm</Text>
-            <Text style={styles.sheetHint}>Bạn chỉ thêm được bạn bè của mình.</Text>
             <ScrollView style={styles.sheetList}>
               <FriendSelectList
                 friends={candidates}
@@ -374,7 +365,7 @@ const styles = StyleSheet.create({
   memberName: { color: colors.text, fontWeight: '700', fontSize: 15 },
   memberUser: { color: colors.textMuted, fontSize: 13, marginTop: 1 },
   adminChip: { backgroundColor: colors.caramelSoft, paddingHorizontal: 8, paddingVertical: 3, borderRadius: radius.pill },
-  adminText: { color: colors.brown, fontSize: 11, fontWeight: '800' },
+  adminText: { color: colors.brown, fontSize: 12, fontWeight: '800' },
   kickBtn: {
     width: 36,
     height: 36,
@@ -418,7 +409,6 @@ const styles = StyleSheet.create({
     gap: 8,
     maxHeight: '75%',
   },
-  sheetHint: { color: colors.textMuted, fontSize: 13 },
   sheetList: { flexGrow: 0 },
   sheetBtn: { height: 50, marginTop: 6 },
 });

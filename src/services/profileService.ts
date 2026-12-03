@@ -1,8 +1,11 @@
 import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
 
+import { WEB_URL } from '../constants/app';
 import { requireUserId, type MyProfile } from '../lib/auth';
+import { cleanText } from '../lib/profanity';
+import { setupError } from '../lib/setupError';
 import { supabase } from '../lib/supabase';
-import { readBytes } from './postService';
+import { readBytes, storagePathFromUrl } from './postService';
 
 export type MyPost = {
   id: string;
@@ -10,6 +13,8 @@ export type MyPost = {
   thumb_url: string | null;
   caption: string | null;
   created_at: string;
+  dish?: string | null;
+  price?: number | null;
   place: { id: string; name: string; lat: number; lng: number } | null;
 };
 
@@ -28,12 +33,20 @@ export async function fetchMyPosts(limit = 90): Promise<MyPost[]> {
 
 /** Ảnh check-in của 1 người (RLS tự lọc: chỉ thấy khi là bạn bè và họ đang chia sẻ) */
 export async function fetchPostsOf(userId: string, limit = 90): Promise<MyPost[]> {
-  const { data, error } = await supabase
-    .from('posts')
-    .select('id, image_url, thumb_url, caption, created_at, place:places(id, name, lat, lng)')
-    .eq('created_by', userId)
-    .order('created_at', { ascending: false })
-    .limit(limit);
+  const query = (fields: string) =>
+    supabase
+      .from('posts')
+      .select(fields)
+      .eq('created_by', userId)
+      .order('created_at', { ascending: false })
+      .limit(limit);
+  let { data, error } = await query(
+    'id, image_url, thumb_url, caption, created_at, dish, price, place:places(id, name, lat, lng)'
+  );
+  // Chưa chạy SQL món + giá → bỏ 2 cột đó
+  if (error?.code === '42703') {
+    ({ data, error } = await query('id, image_url, thumb_url, caption, created_at, place:places(id, name, lat, lng)'));
+  }
   if (error) throw error;
   return (data ?? []) as unknown as MyPost[];
 }
@@ -102,7 +115,7 @@ export function groupVisits(posts: MyPost[]): VisitedPlace[] {
 
 function mapMigrationError(e: { code?: string; message?: string }) {
   if (e.code === '42703' || e.code === 'PGRST204' || e.code === 'PGRST202') {
-    return new Error(
+    return setupError(
       'Server chưa bật tính năng này: hãy chạy file SQL 20261112000000_profile_privacy.sql trong Supabase.'
     );
   }
@@ -115,12 +128,12 @@ export async function updateMyProfile(
   const me = await requireUserId();
   const row: Record<string, unknown> = { ...patch };
   if (typeof patch.display_name === 'string') {
-    const name = patch.display_name.trim();
+    const name = cleanText(patch.display_name).trim();
     if (name.length < 1 || name.length > 40) throw new Error('Tên hiển thị 1–40 ký tự.');
     row.display_name = name;
   }
   if (patch.bio !== undefined) {
-    const bio = patch.bio?.trim() ?? '';
+    const bio = cleanText(patch.bio ?? '').trim();
     if (bio.length > 150) throw new Error('Bio tối đa 150 ký tự.');
     row.bio = bio || null;
   }
@@ -178,19 +191,63 @@ export async function changePassword(newPassword: string) {
   }
 }
 
+/**
+ * Xoá file ảnh của tôi trong Storage: ảnh check-in + thumbnail, ảnh gửi trong chat, ảnh đại diện (cả ảnh cũ).
+ * Phải chạy TRƯỚC khi xoá tài khoản (sau đó không còn bài / tin nhắn để biết file nào là của mình).
+ * Lỗi thì bỏ qua: việc chính là xoá tài khoản.
+ */
+async function deleteMyFiles(me: string) {
+  try {
+    const [posts, messages, profile, avatars] = await Promise.all([
+      supabase.from('posts').select('image_url').eq('created_by', me),
+      supabase.from('messages').select('image_url').eq('sender_id', me).not('image_url', 'is', null),
+      supabase.from('profiles').select('avatar_url').eq('id', me).maybeSingle(),
+      supabase.storage.from('photos').list(`avatars/${me}`, { limit: 1000 }),
+    ]);
+    const paths = new Set<string>();
+    for (const p of posts.data ?? []) {
+      const path = p.image_url ? storagePathFromUrl(p.image_url) : null;
+      if (path) {
+        paths.add(path);
+        paths.add(`thumbs/${path}`);
+      }
+    }
+    for (const m of messages.data ?? []) {
+      const path = m.image_url ? storagePathFromUrl(m.image_url) : null;
+      if (path) paths.add(path);
+    }
+    const avatar = profile.data?.avatar_url ? storagePathFromUrl(profile.data.avatar_url) : null;
+    if (avatar) paths.add(avatar);
+    for (const f of avatars.data ?? []) paths.add(`avatars/${me}/${f.name}`);
+
+    const all = [...paths];
+    for (let i = 0; i < all.length; i += 100) {
+      const { error } = await supabase.storage.from('photos').remove(all.slice(i, i + 100));
+      if (error) console.warn('Không xoá được một số ảnh:', error.message);
+    }
+  } catch (e: any) {
+    console.warn('Không dọn được ảnh:', e?.message ?? e);
+  }
+}
+
 /** Xoá vĩnh viễn tài khoản + toàn bộ dữ liệu (ảnh, đánh giá, tin nhắn) */
 export async function deleteMyAccount() {
+  const me = await requireUserId();
+  await deleteMyFiles(me);
   const { error } = await supabase.rpc('delete_my_account');
   if (error) throw mapMigrationError(error);
   await supabase.auth.signOut();
 }
 
-/** Link mã QR kết bạn — mở app thẳng tới trang kết bạn */
+/**
+ * Link mời kết bạn (trong mã QR và khi chia sẻ). Dùng link web vì link forket:// không bấm được trong
+ * Zalo / Messenger và không mở được khi người nhận chưa cài app.
+ */
 export function friendLink(code: string) {
-  return `forket://add/${code}`;
+  return `${WEB_URL}/add/${code}`;
 }
 
-/** Lấy mã kết bạn từ nội dung QR (link forket://add/CODE hoặc chỉ mã) */
+/** Lấy mã kết bạn từ nội dung QR (link https://…/add/CODE, forket://add/CODE hoặc chỉ mã) */
 export function parseFriendCode(data: string): string | null {
   const t = data.trim();
   const m = t.match(/add\/([A-Za-z0-9]{6,12})\/?$/) ?? t.match(/^([A-Za-z0-9]{6,12})$/);

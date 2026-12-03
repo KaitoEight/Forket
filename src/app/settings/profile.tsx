@@ -7,12 +7,11 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
-  Text,
-  TextInput,
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { Text, TextInput } from '@/components/AppText';
 import { Avatar } from '@/components/Avatar';
 import { ScreenHeader } from '@/components/SettingsUI';
 import { colors, radius, statusBarStyle } from '@/constants/theme';
@@ -159,7 +158,7 @@ export default function EditProfileScreen() {
             onChangeText={setBio}
             maxLength={BIO_MAX}
             multiline
-            placeholder="Món tủ của bạn, quán ruột, khẩu vị… vd: Fan cứng bún bò, ghét hành 🌶️"
+            placeholder="Món tủ, quán ruột…"
             placeholderTextColor={colors.textMuted}
           />
         </View>

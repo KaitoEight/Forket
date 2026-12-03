@@ -2,18 +2,10 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import { router } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useMemo, useState } from 'react';
-import {
-  ActivityIndicator,
-  Pressable,
-  RefreshControl,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
-} from 'react-native';
+import { ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { Text, TextInput } from '@/components/AppText';
 import { Avatar } from '@/components/Avatar';
 import { IconButton } from '@/components/IconButton';
 import { colors, radius, statusBarStyle } from '@/constants/theme';
@@ -84,7 +76,7 @@ export default function FriendsScreen() {
         return;
       }
       setSearching(true);
-      // Gõ / dán mã kết bạn (8 ký tự hoặc link forket://add/…) → tìm thêm theo mã
+      // Gõ / dán mã kết bạn (8 ký tự hoặc link mời …/add/…) → tìm thêm theo mã
       const code = parseFriendCode(q);
       const byCode = code && code.length === 8 ? findUserByCode(code).catch(() => null) : Promise.resolve(null);
       Promise.all([searchUsers(q).catch(() => [] as Profile[]), byCode])
@@ -232,7 +224,6 @@ export default function FriendsScreen() {
           <Ionicons name="qr-code" size={22} color={colors.accent} />
           <View style={styles.flex}>
             <Text style={styles.qrTitle}>Kết bạn bằng mã QR</Text>
-            <Text style={styles.qrSub}>Đưa mã của bạn hoặc quét mã của bạn bè</Text>
           </View>
           <Ionicons name="chevron-forward" size={18} color={colors.textMuted} />
         </Pressable>
@@ -251,7 +242,7 @@ export default function FriendsScreen() {
           />
           {searching && <ActivityIndicator size="small" color={colors.textMuted} />}
           {!!query && !searching && (
-            <Pressable hitSlop={8} onPress={() => setQuery('')}>
+            <Pressable hitSlop={12} onPress={() => setQuery('')} accessibilityRole="button" accessibilityLabel="Xoá nội dung tìm kiếm">
               <Ionicons name="close-circle" size={18} color={colors.textMuted} />
             </Pressable>
           )}
@@ -462,7 +453,6 @@ const styles = StyleSheet.create({
     padding: 14,
   },
   qrTitle: { color: colors.accent, fontWeight: '800', fontSize: 15 },
-  qrSub: { color: colors.text, fontSize: 13, marginTop: 1 },
   rowName: { color: colors.text, fontWeight: '700', fontSize: 15 },
   rowUser: { color: colors.textMuted, fontSize: 13, marginTop: 1 },
   actions: { flexDirection: 'row', alignItems: 'center', gap: 12 },

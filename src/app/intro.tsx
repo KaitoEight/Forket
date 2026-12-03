@@ -1,6 +1,7 @@
 import { StatusBar } from 'expo-status-bar';
-import { Pressable, StyleSheet, Text } from 'react-native';
+import { Pressable, StyleSheet } from 'react-native';
 
+import { Text } from '@/components/AppText';
 import { Onboarding } from '@/components/Onboarding';
 import { colors, radius, statusBarStyle } from '@/constants/theme';
 import { goBack } from '@/lib/navigation';

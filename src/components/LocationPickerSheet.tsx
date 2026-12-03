@@ -7,12 +7,11 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
-  Text,
-  TextInput,
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { Text, TextInput } from '@/components/AppText';
 import { colors, radius } from '@/constants/theme';
 import {
   searchAddress,
@@ -132,7 +131,7 @@ export function LocationPickerSheet({ visible, onClose, current, onUseGps, onPic
               <ActivityIndicator size="small" color={colors.textMuted} />
             ) : (
               !!query && (
-                <Pressable hitSlop={8} onPress={() => setQuery('')}>
+                <Pressable hitSlop={12} onPress={() => setQuery('')} accessibilityRole="button" accessibilityLabel="Xoá nội dung tìm kiếm">
                   <Ionicons name="close-circle" size={18} color={colors.textMuted} />
                 </Pressable>
               )

@@ -1,8 +1,9 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { useEffect, useState, type ComponentProps } from 'react';
-import { Alert, Modal, Platform, Pressable, StyleSheet, Text, View, type AlertButton } from 'react-native';
+import { useEffect, useRef, useState, type ComponentProps } from 'react';
+import { Alert, Modal, Platform, Pressable, StyleSheet, View, type AlertButton } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { Text } from '@/components/AppText';
 import { colors, radius } from '@/constants/theme';
 
 type IconName = ComponentProps<typeof Ionicons>['name'];
@@ -30,8 +31,10 @@ export function appAlert(title: string, message?: string, buttons?: AppAlertButt
     Alert.alert(title, message, list);
     return;
   }
+  // Chỉ 1 nút "OK" không làm gì → chính nó là nút đóng (tránh 2 nút OK + Đóng)
+  const single = list.length === 1 && !list[0].onPress ? [{ ...list[0], style: 'cancel' as const }] : list;
   // Luôn có cách đóng
-  const withCancel = list.some((b) => b.style === 'cancel') ? list : [...list, { text: 'Đóng', style: 'cancel' as const }];
+  const withCancel = single.some((b) => b.style === 'cancel') ? single : [...single, { text: 'Đóng', style: 'cancel' as const }];
   queue.push({ id: ++nextId, title, message, buttons: withCancel });
   if (queue.length === 1) notify?.(queue[0]);
 }
@@ -41,10 +44,19 @@ function closeCurrent() {
   notify?.(queue[0] ?? null);
 }
 
+// iOS chỉ mở được Modal mới khi Modal cũ đã đóng hẳn (đang mờ dần mà mở tiếp thì bảng sau không hiện).
+// Thường onDismiss báo đóng xong; nếu nó không báo thì sau chừng này ms vẫn chạy hành động.
+const IOS_DISMISS_FALLBACK_MS = 450;
+
 /** Nơi hiện bảng chọn — đặt 1 lần ở layout gốc */
 export function AlertHost() {
   const insets = useSafeAreaInsets();
   const [dialog, setDialog] = useState<Dialog | null>(() => queue[0] ?? null);
+  // Nội dung giữ lại trong lúc bảng đang mờ dần (Modal vẫn mount, chỉ visible = false)
+  const [shown, setShown] = useState<Dialog | null>(dialog);
+  if (dialog && dialog !== shown) setShown(dialog);
+  // Hành động của nút vừa bấm, chờ bảng đóng hẳn rồi mới chạy
+  const pending = useRef<(() => void) | null>(null);
 
   useEffect(() => {
     notify = setDialog;
@@ -53,33 +65,51 @@ export function AlertHost() {
     };
   }, []);
 
-  if (!dialog) return null;
-
-  const press = (b?: AppAlertButton) => {
-    closeCurrent();
-    // Đợi bảng đóng rồi mới chạy (nút có thể mở tiếp 1 bảng khác)
-    if (b?.onPress) setTimeout(() => b.onPress?.(), 0);
+  const runPending = () => {
+    const action = pending.current;
+    pending.current = null;
+    action?.();
   };
 
-  const cancel = dialog.buttons.find((b) => b.style === 'cancel');
-  const actions = dialog.buttons.filter((b) => b.style !== 'cancel');
+  if (!shown) return null;
+
+  const press = (b?: AppAlertButton) => {
+    const hasNext = queue.length > 1;
+    closeCurrent();
+    if (!b?.onPress) return;
+    pending.current = () => b.onPress?.();
+    // Còn bảng khác trong hàng đợi → Modal vẫn mở, chỉ đổi nội dung → chạy luôn.
+    // Android / web mở Modal chồng nhau được → chạy luôn.
+    if (Platform.OS !== 'ios' || hasNext) setTimeout(runPending, 0);
+    else setTimeout(runPending, IOS_DISMISS_FALLBACK_MS);
+  };
+
+  const cancel = shown.buttons.find((b) => b.style === 'cancel');
+  const actions = shown.buttons.filter((b) => b.style !== 'cancel');
 
   return (
-    <Modal visible transparent animationType="fade" statusBarTranslucent onRequestClose={() => press(cancel)}>
+    <Modal
+      visible={!!dialog}
+      transparent
+      animationType="fade"
+      statusBarTranslucent
+      onRequestClose={() => press(cancel)}
+      onDismiss={runPending}
+    >
       <Pressable style={styles.backdrop} onPress={() => press(cancel)} accessibilityLabel="Đóng">
         <Pressable style={[styles.sheet, { paddingBottom: insets.bottom + 16 }]} onPress={() => {}}>
           <View style={styles.handle} />
           <Text style={styles.title} numberOfLines={2}>
-            {dialog.title}
+            {shown.title}
           </Text>
-          {!!dialog.message && <Text style={styles.message}>{dialog.message}</Text>}
+          {!!shown.message && <Text style={styles.message}>{shown.message}</Text>}
 
           <View style={styles.actions}>
             {actions.map((b, i) => {
               const danger = b.style === 'destructive';
               return (
                 <Pressable
-                  key={`${dialog.id}-${i}`}
+                  key={`${shown.id}-${i}`}
                   style={({ pressed }) => [styles.action, danger ? styles.actionDanger : styles.actionDefault, pressed && styles.pressed]}
                   onPress={() => press(b)}
                 >
@@ -96,8 +126,14 @@ export function AlertHost() {
             })}
           </View>
 
-          <Pressable style={({ pressed }) => [styles.cancel, pressed && styles.pressed]} onPress={() => press(cancel)}>
-            <Text style={styles.cancelText}>{cancel?.text ?? 'Đóng'}</Text>
+          {/* Thông báo đơn thuần → nút đóng là nút chính; có lựa chọn khác → nút đóng nhạt cho khỏi bấm nhầm */}
+          <Pressable
+            style={({ pressed }) => [styles.cancel, actions.length === 0 && styles.cancelPrimary, pressed && styles.pressed]}
+            onPress={() => press(cancel)}
+          >
+            <Text style={[styles.cancelText, actions.length === 0 && styles.cancelTextPrimary]}>
+              {cancel?.text ?? 'Đóng'}
+            </Text>
           </Pressable>
         </Pressable>
       </Pressable>
@@ -142,10 +178,12 @@ const styles = StyleSheet.create({
     marginTop: 6,
     height: 52,
     borderRadius: radius.pill,
-    backgroundColor: colors.brown,
+    backgroundColor: colors.surfaceHigh,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  cancelText: { color: colors.onAccent, fontSize: 16, fontWeight: '800' },
+  cancelPrimary: { backgroundColor: colors.accent },
+  cancelText: { color: colors.text, fontSize: 16, fontWeight: '700' },
+  cancelTextPrimary: { color: colors.onAccent },
   pressed: { opacity: 0.8 },
 });

@@ -1,8 +1,9 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import type { ComponentProps, ReactNode } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, View } from 'react-native';
 
-import { IconButton } from '@/components/IconButton';
+import { Text } from '@/components/AppText';
+import { ICON_BUTTON_SIZE, IconButton } from '@/components/IconButton';
 import { colors } from '@/constants/theme';
 import { goBack } from '@/lib/navigation';
 
@@ -81,8 +82,8 @@ const styles = StyleSheet.create({
     paddingBottom: 8,
     gap: 12,
   },
-  title: { flex: 1, textAlign: 'center', color: colors.text, fontSize: 18, fontWeight: '800' },
-  headerSpacer: { width: 52 },
+  title: { flex: 1, textAlign: 'center', color: colors.text, fontSize: 17, fontWeight: '700' },
+  headerSpacer: { width: ICON_BUTTON_SIZE },
   section: { gap: 8 },
   sectionTitle: {
     color: colors.textMuted,

@@ -4,23 +4,18 @@ import { CameraView, useCameraPermissions, type BarcodeScanningResult } from 'ex
 import { router } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useRef, useState } from 'react';
-import {
-  ActivityIndicator,
-  KeyboardAvoidingView,
-  Pressable,
-  Share,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
-} from 'react-native';
+import { ActivityIndicator, KeyboardAvoidingView, Pressable, Share, StyleSheet, View } from 'react-native';
 import QRCode from 'react-native-qrcode-svg';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { Text, TextInput } from '@/components/AppText';
 import { Avatar } from '@/components/Avatar';
 import { ScreenHeader } from '@/components/SettingsUI';
 import { colors, radius, statusBarStyle } from '@/constants/theme';
+import { useRecheckOnForeground } from '@/hooks/useRecheckOnForeground';
 import { useAuth } from '@/lib/auth';
+import { mustOpenSettings, openAppSettings } from '@/lib/permissions';
+import { setupError } from '@/lib/setupError';
 import { findUserByCode } from '@/services/friendService';
 import { friendLink, parseFriendCode, resetFriendCode } from '@/services/profileService';
 import { appAlert } from '@/lib/appAlert';
@@ -84,7 +79,7 @@ function MyCode() {
     return (
       <View style={styles.center}>
         <Text style={styles.muted}>
-          Server chưa bật mã QR: hãy chạy file SQL 20261112000000_profile_privacy.sql trong Supabase.
+          {setupError('Server chưa bật mã QR: hãy chạy file SQL 20261112000000_profile_privacy.sql trong Supabase.').message}
         </Text>
       </View>
     );
@@ -148,7 +143,6 @@ function MyCode() {
           </Pressable>
         </View>
         {copied && <Text style={styles.copiedText}>Đã copy mã</Text>}
-        <Text style={styles.muted}>Đưa mã này cho bạn bè quét để kết bạn</Text>
       </View>
 
       <View style={styles.actions}>
@@ -165,7 +159,7 @@ function MyCode() {
   );
 }
 
-/** Gõ hoặc dán mã kết bạn (hoặc cả link forket://add/…) của bạn bè */
+/** Gõ hoặc dán mã kết bạn (hoặc cả link mời …/add/…) của bạn bè */
 function EnterCode() {
   const { profile } = useAuth();
   const [text, setText] = useState('');
@@ -182,14 +176,14 @@ function EnterCode() {
       return;
     }
     if (code === profile?.friend_code) {
-      setError('Đây là mã của chính bạn. Đưa mã này cho bạn bè nhập nhé.');
+      setError('Đây là mã của bạn');
       return;
     }
     setBusy(true);
     try {
       const user = await findUserByCode(code);
       if (!user) {
-        setError('Không tìm thấy ai với mã này. Mã có thể đã được đổi, hoặc người này không cho kết bạn.');
+        setError('Không tìm thấy mã này');
         return;
       }
       router.replace({ pathname: '/user/[id]', params: { id: user.id } });
@@ -204,7 +198,6 @@ function EnterCode() {
     <KeyboardAvoidingView style={styles.center} behavior="padding">
       <Ionicons name="keypad" size={44} color={colors.accent} />
       <Text style={styles.enterTitle}>Nhập mã kết bạn</Text>
-      <Text style={styles.muted}>Hỏi bạn bè mã trong mục “Mã của tôi”, rồi gõ hoặc dán vào đây.</Text>
 
       <TextInput
         style={[styles.codeInput, !!error && styles.codeInputError]}
@@ -236,18 +229,20 @@ function EnterCode() {
 }
 
 function Scanner() {
-  const [permission, requestPermission] = useCameraPermissions();
+  const [permission, requestPermission, getPermission] = useCameraPermissions();
+  useRecheckOnForeground(getPermission);
   const [looking, setLooking] = useState(false);
   const handled = useRef(false);
 
   if (!permission) return <View style={styles.flex} />;
   if (!permission.granted) {
+    const settings = mustOpenSettings(permission);
     return (
       <View style={styles.center}>
         <Ionicons name="scan" size={48} color={colors.accent} />
-        <Text style={styles.muted}>Cho phép dùng camera để quét mã QR của bạn bè.</Text>
-        <Pressable style={styles.primary} onPress={requestPermission}>
-          <Text style={styles.primaryText}>Cho phép camera</Text>
+        <Text style={styles.muted}>Cần quyền camera để quét mã</Text>
+        <Pressable style={styles.primary} onPress={settings ? openAppSettings : requestPermission}>
+          <Text style={styles.primaryText}>{settings ? 'Mở Cài đặt' : 'Cho phép camera'}</Text>
         </Pressable>
       </View>
     );
@@ -290,7 +285,6 @@ function Scanner() {
           </View>
         )}
       </View>
-      <Text style={styles.muted}>Hướng camera vào mã QR Forket của bạn bè</Text>
     </View>
   );
 }

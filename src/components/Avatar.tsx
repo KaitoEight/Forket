@@ -1,7 +1,10 @@
 import { Image } from 'expo-image';
-import { StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 
-const PALETTE = ['#FF8A65', '#4FC3F7', '#81C784', '#BA68C8', '#FFD54F', '#F06292', '#4DB6AC', '#9575CD'];
+import { Text } from '@/components/AppText';
+
+// Màu nền ảnh đại diện mặc định: tông ấm / lá (hợp chủ đề lá dong & caramel), đủ sáng cho chữ tối
+const PALETTE = ['#E8A66B', '#9CC59A', '#E9C46A', '#D98B6F', '#A7C4A0', '#C9A27E', '#F2B880', '#B5CFA8'];
 
 function colorFor(seed: string) {
   let h = 0;
@@ -47,5 +50,5 @@ export function Avatar({
 
 const styles = StyleSheet.create({
   circle: { alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
-  text: { color: '#1A1A1A', fontWeight: '800' },
+  text: { color: '#241A12', fontWeight: '800' },
 });

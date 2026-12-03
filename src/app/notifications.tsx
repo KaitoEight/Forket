@@ -2,10 +2,12 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import { useFocusEffect } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, FlatList, Pressable, RefreshControl, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, FlatList, Pressable, RefreshControl, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { Text } from '@/components/AppText';
 import { Avatar } from '@/components/Avatar';
+import { IconButton } from '@/components/IconButton';
 import { ScreenHeader } from '@/components/SettingsUI';
 import { colors, radius, statusBarStyle } from '@/constants/theme';
 import { useAuth } from '@/lib/auth';
@@ -134,6 +136,7 @@ export default function NotificationsScreen() {
             {pendingRequest && (
               <View style={styles.requestActions}>
                 <Pressable
+                  hitSlop={4}
                   style={[styles.acceptBtn, busyId === item.id && styles.dim]}
                   disabled={busyId === item.id}
                   onPress={() => answerRequest(item, true)}
@@ -141,6 +144,7 @@ export default function NotificationsScreen() {
                   <Text style={styles.acceptText}>Chấp nhận</Text>
                 </Pressable>
                 <Pressable
+                  hitSlop={4}
                   style={[styles.declineBtn, busyId === item.id && styles.dim]}
                   disabled={busyId === item.id}
                   onPress={() => answerRequest(item, false)}
@@ -162,14 +166,13 @@ export default function NotificationsScreen() {
       <ScreenHeader
         title="Thông báo"
         right={
-          <Pressable
-            style={[styles.readAll, unreadCount === 0 && styles.dim]}
+          <IconButton
+            icon="checkmark-done"
+            label="Đánh dấu tất cả đã đọc"
+            color={colors.accent}
             onPress={markAll}
             disabled={unreadCount === 0}
-            accessibilityLabel="Đánh dấu tất cả đã đọc"
-          >
-            <Ionicons name="checkmark-done" size={20} color={colors.accent} />
-          </Pressable>
+          />
         }
       />
 
@@ -250,16 +253,6 @@ const styles = StyleSheet.create({
   },
   declineText: { color: colors.text, fontWeight: '700', fontSize: 14 },
   dim: { opacity: 0.5 },
-  readAll: {
-    width: 52,
-    height: 52,
-    borderRadius: 26,
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.border,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
   empty: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 10, padding: 32 },
   emptyTitle: { color: colors.text, fontSize: 17, fontWeight: '800' },
   emptyText: { color: colors.textMuted, fontSize: 14, textAlign: 'center', lineHeight: 20 },

@@ -1,4 +1,5 @@
 import { requireUserId } from '../lib/auth';
+import { setupError } from '../lib/setupError';
 import { supabase } from '../lib/supabase';
 
 export type ReportReason = 'spam' | 'harassment' | 'inappropriate' | 'other';
@@ -10,7 +11,13 @@ export const REPORT_REASONS: { key: ReportReason; label: string }[] = [
   { key: 'other', label: 'Lý do khác' },
 ];
 
-export type ReportTarget = { userId?: string | null; postId?: string | null; commentId?: string | null };
+export type ReportTarget = {
+  userId?: string | null;
+  postId?: string | null;
+  commentId?: string | null;
+  /** Nội dung bị báo cáo (VD: chữ / link ảnh của tin nhắn) để quản trị viên xem lại */
+  details?: string | null;
+};
 
 export async function submitReport(target: ReportTarget, reason: ReportReason) {
   const me = await requireUserId();
@@ -19,11 +26,12 @@ export async function submitReport(target: ReportTarget, reason: ReportReason) {
     target_user: target.userId ?? null,
     post_id: target.postId ?? null,
     comment_id: target.commentId ?? null,
+    details: target.details?.trim().slice(0, 500) || null,
     reason,
   });
   if (error) {
     if (error.code === 'PGRST205' || error.code === '42P01') {
-      throw new Error('Server chưa bật báo cáo: hãy chạy file SQL 20261114030000_reports_limits.sql trong Supabase.');
+      throw setupError('Server chưa bật báo cáo: hãy chạy file SQL 20261114030000_reports_limits.sql trong Supabase.');
     }
     throw new Error(error.message);
   }

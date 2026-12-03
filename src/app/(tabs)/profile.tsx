@@ -2,29 +2,33 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import { Image } from 'expo-image';
 import { router, useFocusEffect } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import { useCallback, useState } from 'react';
+import { useCallback, useState, type ComponentProps } from 'react';
 import {
   ActivityIndicator,
   Pressable,
   RefreshControl,
   ScrollView,
   StyleSheet,
-  Text,
   useWindowDimensions,
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { Text } from '@/components/AppText';
 import { Avatar } from '@/components/Avatar';
 import { IconButton } from '@/components/IconButton';
 import { MustTryButton } from '@/components/MustTryButton';
 import { NotificationBell } from '@/components/NotificationBell';
 import { PhotoViewer } from '@/components/PhotoViewer';
 import { PlaceRow } from '@/components/PlaceRow';
+import { SHARE_ICON, ShareCardSheet, canShareCard, type ShareCardPost } from '@/components/ShareCardSheet';
 import { StarRating } from '@/components/StarRating';
-import { colors, radius, statusBarStyle } from '@/constants/theme';
+import { EmptyArt } from '@/components/EmptyArt';
+import { TabHeader } from '@/components/TabHeader';
+import { colors, radius, shadowSm, statusBarStyle, type } from '@/constants/theme';
 import { usePlacesByIds } from '@/hooks/usePlacesByIds';
 import { useAuth } from '@/lib/auth';
+import { computeStreak, fetchCheckInDays, type Streak } from '@/services/diaryService';
 import { useMustTryIds } from '@/services/mustTryService';
 import { countIncomingRequests } from '@/services/friendService';
 import { deletePost, timeAgo } from '@/services/postService';
@@ -52,20 +56,24 @@ export default function ProfileScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const [section, setSection] = useState<Section>('posts');
   const [viewerIndex, setViewerIndex] = useState<number | null>(null);
+  const [sharePost, setSharePost] = useState<ShareCardPost | null>(null);
+  const [streak, setStreak] = useState<Streak | null>(null);
   const savedIds = useMustTryIds();
   const saved = usePlacesByIds(savedIds);
 
   const load = useCallback(async () => {
-    const [p, r, f, q] = await Promise.allSettled([
+    const [p, r, f, q, d] = await Promise.allSettled([
       fetchMyPosts(),
       fetchMyReviews(),
       countFriends(),
       countIncomingRequests(),
+      fetchCheckInDays(),
     ]);
     if (p.status === 'fulfilled') setPosts(p.value);
     if (r.status === 'fulfilled') setReviews(r.value);
     if (f.status === 'fulfilled') setFriends(f.value);
     if (q.status === 'fulfilled') setRequests(q.value);
+    if (d.status === 'fulfilled') setStreak(computeStreak(d.value));
   }, []);
 
   // Mỗi lần mở tab Hồ sơ → cập nhật (vừa check-in món mới, vừa kết bạn…)
@@ -100,26 +108,24 @@ export default function ProfileScreen() {
   const placesVisited = new Set(posts.map((p) => p.place?.id).filter(Boolean)).size;
   const tile = (width - 16 * 2 - 8 * 2) / 3;
 
-
   return (
     <View style={[styles.screen, { paddingTop: insets.top + 8 }]}>
       <StatusBar style={statusBarStyle} />
-      <View style={styles.header}>
-        <View style={styles.brand}>
-          <Ionicons name="leaf" size={20} color={colors.accent} />
-          <Text style={styles.brandText}>Hồ sơ</Text>
-        </View>
-        <View style={styles.headerActions}>
-          <NotificationBell />
-          <IconButton
-            icon="person-add-outline"
-            label="Thêm bạn"
-            badge={requests}
-            onPress={() => router.push('/friends')}
-          />
-          <IconButton icon="settings-outline" label="Cài đặt" onPress={() => router.push('/settings')} />
-        </View>
-      </View>
+      <TabHeader
+        title="Hồ sơ"
+        actions={
+          <>
+            <NotificationBell />
+            <IconButton
+              icon="person-add-outline"
+              label="Thêm bạn"
+              badge={requests}
+              onPress={() => router.push('/friends')}
+            />
+            <IconButton icon="settings-outline" label="Cài đặt" onPress={() => router.push('/settings')} />
+          </>
+        }
+      />
 
       <ScrollView
         contentContainerStyle={styles.content}
@@ -135,52 +141,97 @@ export default function ProfileScreen() {
           />
         }
       >
-        {/* Ảnh đại diện + chỉ số */}
+        {/* Ảnh đại diện + tên */}
         <View style={styles.top}>
-          <View style={styles.avatarRing}>
+          <Pressable
+            style={styles.avatarRing}
+            onPress={() => router.push('/settings/profile')}
+            accessibilityLabel="Sửa hồ sơ"
+          >
             {profile && (
-              <Avatar name={profile.display_name} seed={profile.username} uri={profile.avatar_url} size={84} />
+              <Avatar name={profile.display_name} seed={profile.username} uri={profile.avatar_url} size={72} />
+            )}
+          </Pressable>
+          <View style={styles.identity}>
+            <Text style={styles.name} numberOfLines={1}>
+              {profile?.display_name}
+            </Text>
+            <Text style={styles.username} numberOfLines={1}>
+              @{profile?.username}
+            </Text>
+            {profile?.bio ? (
+              <Text style={styles.bio}>{profile.bio}</Text>
+            ) : (
+              <Pressable onPress={() => router.push('/settings/profile')} hitSlop={6}>
+                <Text style={styles.addBio}>+ Thêm bio</Text>
+              </Pressable>
             )}
           </View>
-          <View style={styles.stats}>
-            <Stat value={placesVisited} label="Quán đã đi" />
-            <Stat value={posts.length} label="Món check-in" />
-            <Stat value={friends} label="Bạn bè" onPress={() => router.push('/friends')} />
+        </View>
+
+        {(profile?.share_activity === false || reviews.length > 0) && (
+          <View style={styles.chips}>
+            {profile?.share_activity === false && (
+              <View style={styles.privateChip}>
+                <Ionicons name="eye-off" size={13} color={colors.textMuted} />
+                <Text style={styles.privateText}>Đang ở chế độ riêng tư</Text>
+              </View>
+            )}
+            {reviews.length > 0 && (
+              <View style={styles.tasteChip}>
+                <Ionicons name="star" size={12} color={colors.caramel} />
+                <Text style={styles.tasteText}>Đã đánh giá {reviews.length} quán</Text>
+              </View>
+            )}
           </View>
+        )}
+
+        {/* Chỉ số */}
+        <View style={styles.stats}>
+          <Stat value={placesVisited} label="Quán đã đi" />
+          <View style={styles.statDivider} />
+          <Stat value={posts.length} label="Check-in" />
+          <View style={styles.statDivider} />
+          <Stat value={friends} label="Bạn bè" onPress={() => router.push('/friends')} />
         </View>
 
-        <View style={styles.identity}>
-          <Text style={styles.name}>{profile?.display_name}</Text>
-          <Text style={styles.username}>@{profile?.username}</Text>
-          {profile?.bio ? (
-            <Text style={styles.bio}>{profile.bio}</Text>
-          ) : (
-            <Pressable onPress={() => router.push('/settings/profile')} hitSlop={6}>
-              <Text style={styles.addBio}>+ Thêm bio</Text>
-            </Pressable>
-          )}
-          {profile?.share_activity === false && (
-            <View style={styles.privateChip}>
-              <Ionicons name="eye-off" size={13} color={colors.textMuted} />
-              <Text style={styles.privateText}>Chế độ riêng tư: bạn bè không thấy hoạt động của bạn</Text>
+        <View style={styles.navTiles}>
+          <Pressable
+            style={({ pressed }) => [styles.navTile, pressed && styles.pressed]}
+            onPress={() => router.push('/diary')}
+            accessibilityLabel={
+              streak && streak.current > 0 ? `Nhật ký, chuỗi ${streak.current} ngày` : 'Nhật ký'
+            }
+          >
+            <View style={[styles.navIcon, streak?.today ? styles.flameOn : styles.flameOff]}>
+              <Ionicons
+                name={streak?.today ? 'flame' : 'flame-outline'}
+                size={18}
+                color={streak?.today ? colors.onCaramel : colors.caramelText}
+              />
             </View>
-          )}
-          {reviews.length > 0 && (
-            <View style={styles.tasteChip}>
-              <Ionicons name="restaurant" size={13} color={colors.brown} />
-              <Text style={styles.tasteText}>Đã đánh giá {reviews.length} quán</Text>
+            <View style={styles.navText}>
+              <Text style={styles.navTitle}>Nhật ký</Text>
+              {streak && streak.current > 0 ? (
+                <Text style={styles.navSub} numberOfLines={1}>
+                  {streak.current} ngày liên tiếp
+                </Text>
+              ) : null}
             </View>
-          )}
+          </Pressable>
+          <Pressable
+            style={({ pressed }) => [styles.navTile, pressed && styles.pressed]}
+            onPress={() => router.push('/wrapped')}
+          >
+            <View style={[styles.navIcon, styles.sparkIcon]}>
+              <Ionicons name="sparkles" size={18} color={colors.accentText} />
+            </View>
+            <View style={styles.navText}>
+              <Text style={styles.navTitle}>Tổng kết</Text>
+              <Text style={styles.navSub}>{new Date().getFullYear()}</Text>
+            </View>
+          </Pressable>
         </View>
-
-        <Pressable
-          style={({ pressed }) => [styles.wrappedBtn, pressed && styles.pressed]}
-          onPress={() => router.push('/wrapped')}
-        >
-          <Ionicons name="sparkles" size={16} color={colors.caramel} />
-          <Text style={styles.wrappedText}>Tổng kết {new Date().getFullYear()} của bạn</Text>
-          <Ionicons name="chevron-forward" size={16} color={colors.textMuted} />
-        </Pressable>
 
         {/* Chuyển giữa ảnh món ăn, quán đã lưu và đánh giá */}
         <View style={styles.segment}>
@@ -194,8 +245,8 @@ export default function ProfileScreen() {
         ) : section === 'posts' ? (
           posts.length === 0 ? (
             <Empty
-              emoji="🍜"
-              text="Chưa có món nào. Bấm Check-in để chụp món đầu tiên!"
+              icon="camera-outline"
+              text="Chưa có món nào"
             />
           ) : (
             <View style={styles.grid}>
@@ -226,8 +277,8 @@ export default function ProfileScreen() {
             <ActivityIndicator color={colors.accent} style={styles.loader} />
           ) : saved.rows.length === 0 ? (
             <Empty
-              emoji="❤️"
-              text="Chưa lưu quán nào. Bấm trái tim trên thẻ quán ở Bản đồ để lưu quán yêu thích. Lắc máy ở tab Bản đồ sẽ chọn giúp bạn hôm nay ăn gì!"
+              icon="heart-outline"
+              text="Chưa lưu quán nào"
             />
           ) : (
             <View>
@@ -237,7 +288,7 @@ export default function ProfileScreen() {
             </View>
           )
         ) : reviews.length === 0 ? (
-          <Empty emoji="⭐" text="Chưa đánh giá quán nào. Mở quán trên bản đồ để chấm điểm nhé." />
+          <Empty icon="star-outline" text="Chưa đánh giá quán nào" />
         ) : (
           <View style={styles.reviewList}>
             {reviews.map((r) => (
@@ -268,31 +319,54 @@ export default function ProfileScreen() {
               <Text style={styles.viewerCaption} numberOfLines={2}>
                 {[post.place?.name, timeAgo(post.created_at)].filter(Boolean).join(' · ')}
               </Text>
-              <Pressable
-                style={styles.viewerDelete}
-                accessibilityLabel="Xoá ảnh"
-                onPress={() => {
-                  // Đóng bảng xem ảnh trước, để hộp xác nhận không bị nằm dưới Modal
-                  setViewerIndex(null);
-                  setTimeout(() => confirmDelete(post), 300);
-                }}
-              >
-                <Ionicons name="trash-outline" size={18} color="#fff" />
-                <Text style={styles.viewerBtnText}>Xoá ảnh</Text>
-              </Pressable>
+              <View style={styles.viewerActions}>
+                {canShareCard && (
+                  <Pressable
+                    style={styles.viewerShare}
+                    onPress={() => {
+                      // Đóng bảng xem ảnh trước, để thẻ chia sẻ không bị nằm dưới Modal
+                      setViewerIndex(null);
+                      setTimeout(() => setSharePost(post), 300);
+                    }}
+                  >
+                    <Ionicons name={SHARE_ICON} size={18} color={colors.onAccent} />
+                    <Text style={styles.viewerBtnText}>Chia sẻ</Text>
+                  </Pressable>
+                )}
+                <Pressable
+                  style={styles.viewerDelete}
+                  accessibilityLabel="Xoá ảnh"
+                  onPress={() => {
+                    // Đóng bảng xem ảnh trước, để hộp xác nhận không bị nằm dưới Modal
+                    setViewerIndex(null);
+                    setTimeout(() => confirmDelete(post), 300);
+                  }}
+                >
+                  <Ionicons name="trash-outline" size={18} color="#fff" />
+                  <Text style={styles.viewerBtnText}>Xoá ảnh</Text>
+                </Pressable>
+              </View>
             </View>
           );
         }}
       />
+
+      <ShareCardSheet post={sharePost} onClose={() => setSharePost(null)} />
     </View>
   );
 }
 
 function Stat({ value, label, onPress }: { value: number; label: string; onPress?: () => void }) {
   return (
-    <Pressable style={styles.stat} onPress={onPress} disabled={!onPress}>
+    <Pressable
+      style={({ pressed }) => [styles.stat, pressed && styles.pressed]}
+      onPress={onPress}
+      disabled={!onPress}
+    >
       <Text style={styles.statValue}>{value}</Text>
-      <Text style={styles.statLabel}>{label}</Text>
+      <Text style={styles.statLabel} numberOfLines={1}>
+        {label}
+      </Text>
     </Pressable>
   );
 }
@@ -312,10 +386,10 @@ function SegmentButton({ label, active, onPress }: { label: string; active: bool
   );
 }
 
-function Empty({ emoji, text }: { emoji: string; text: string }) {
+function Empty({ icon, text }: { icon: ComponentProps<typeof EmptyArt>['icon']; text: string }) {
   return (
     <View style={styles.empty}>
-      <Text style={styles.emptyEmoji}>{emoji}</Text>
+      <EmptyArt icon={icon} size={80} />
       <Text style={styles.emptyText}>{text}</Text>
     </View>
   );
@@ -323,17 +397,8 @@ function Empty({ emoji, text }: { emoji: string; text: string }) {
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.bg },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 16,
-    paddingBottom: 4,
-  },
-  brand: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  headerActions: { flexDirection: 'row', gap: 8 },
-  bio: { color: colors.text, fontSize: 14, lineHeight: 20, marginTop: 4 },
-  addBio: { color: colors.accent, fontSize: 14, fontWeight: '700', marginTop: 4 },
+  bio: { color: colors.text, fontSize: 14, lineHeight: 20, marginTop: 2 },
+  addBio: { color: colors.accent, fontSize: 14, fontWeight: '700', marginTop: 2 },
   privateChip: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -343,34 +408,32 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 5,
     borderRadius: radius.pill,
-    marginTop: 4,
   },
   privateText: { color: colors.textMuted, fontSize: 12, fontWeight: '700' },
-  brandText: { color: colors.text, fontSize: 22, fontWeight: '900' },
   content: { padding: 16, gap: 16, paddingBottom: 32 },
-  top: { flexDirection: 'row', alignItems: 'center', gap: 14 },
+  top: { flexDirection: 'row', alignItems: 'center', gap: 16 },
   avatarRing: {
-    padding: 4,
-    borderRadius: 50,
-    borderWidth: 3,
+    padding: 3,
+    borderRadius: 999,
+    borderWidth: 2.5,
     borderColor: colors.accent,
   },
-  stats: { flex: 1, flexDirection: 'row', gap: 8 },
-  stat: {
-    flex: 1,
+  identity: { flex: 1, gap: 2 },
+  name: { ...type.title, color: colors.text },
+  username: { color: colors.textMuted, fontSize: 14 },
+  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: -4 },
+  stats: {
+    flexDirection: 'row',
     alignItems: 'center',
     backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: 16,
-    paddingVertical: 12,
-    gap: 2,
+    borderRadius: radius.card,
+    paddingVertical: 14,
+    ...shadowSm,
   },
-  statValue: { color: colors.text, fontSize: 20, fontWeight: '900' },
-  statLabel: { color: colors.textMuted, fontSize: 11, fontWeight: '600', textAlign: 'center' },
-  identity: { gap: 4 },
-  name: { color: colors.text, fontSize: 22, fontWeight: '900' },
-  username: { color: colors.textMuted, fontSize: 14 },
+  stat: { flex: 1, alignItems: 'center', gap: 2 },
+  statDivider: { width: StyleSheet.hairlineWidth, alignSelf: 'stretch', backgroundColor: colors.border },
+  statValue: { color: colors.text, fontSize: 20, lineHeight: 26, fontWeight: '800' },
+  statLabel: { color: colors.textMuted, fontSize: 12, fontWeight: '500' },
   tasteChip: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -380,22 +443,29 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 5,
     borderRadius: radius.pill,
-    marginTop: 4,
   },
   tasteText: { color: colors.brown, fontSize: 12, fontWeight: '700' },
   pressed: { opacity: 0.85 },
-  wrappedBtn: {
+  navTiles: { flexDirection: 'row', gap: 10 },
+  navTile: {
+    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
-    marginHorizontal: 16,
-    marginBottom: 10,
-    paddingHorizontal: 14,
-    height: 44,
-    borderRadius: 14,
-    backgroundColor: colors.caramelSoft,
+    gap: 10,
+    minHeight: 60,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderRadius: radius.md,
+    backgroundColor: colors.surface,
+    ...shadowSm,
   },
-  wrappedText: { flex: 1, color: colors.brown, fontWeight: '800', fontSize: 14 },
+  navIcon: { width: 36, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center' },
+  flameOn: { backgroundColor: colors.caramel },
+  flameOff: { backgroundColor: colors.caramelSoft },
+  sparkIcon: { backgroundColor: colors.accentSoft },
+  navText: { flex: 1, gap: 1 },
+  navTitle: { color: colors.text, fontWeight: '800', fontSize: 14 },
+  navSub: { color: colors.textMuted, fontWeight: '500', fontSize: 12 },
   segment: { flexDirection: 'row', borderBottomWidth: 1, borderBottomColor: colors.border },
   segmentBtn: {
     flex: 1,
@@ -437,10 +507,19 @@ const styles = StyleSheet.create({
   reviewTime: { color: colors.textMuted, fontSize: 12 },
   reviewComment: { color: colors.text, fontSize: 14, lineHeight: 20 },
   empty: { alignItems: 'center', gap: 8, paddingVertical: 32 },
-  emptyEmoji: { fontSize: 44 },
   emptyText: { color: colors.textMuted, fontSize: 14, textAlign: 'center', lineHeight: 20 },
   viewerFooter: { gap: 10, alignItems: 'flex-start' },
-  viewerCaption: { color: '#fff', fontSize: 15, fontWeight: '700' },
+  viewerCaption: { color: colors.onPhoto, fontSize: 15, fontWeight: '700' },
+  viewerActions: { flexDirection: 'row', gap: 10 },
+  viewerShare: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 18,
+    height: 44,
+    borderRadius: radius.pill,
+    backgroundColor: colors.accent,
+  },
   viewerDelete: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -450,5 +529,5 @@ const styles = StyleSheet.create({
     borderRadius: radius.pill,
     backgroundColor: colors.danger,
   },
-  viewerBtnText: { color: '#fff', fontWeight: '800', fontSize: 14 },
+  viewerBtnText: { color: colors.onPhoto, fontWeight: '800', fontSize: 14 },
 });

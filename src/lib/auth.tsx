@@ -2,7 +2,9 @@ import type { Session } from '@supabase/supabase-js';
 import { createContext, use, useCallback, useEffect, useState, type ReactNode } from 'react';
 
 import { saveLastAccount } from './lastAccount';
+import { cleanText, hasProfanity } from './profanity';
 import { unregisterPush } from './push';
+import { GENERIC_ERROR, setupError } from './setupError';
 import { supabase } from './supabase';
 
 /** Thông tin công khai tối thiểu của 1 người dùng */
@@ -143,29 +145,40 @@ export async function requireUserId() {
 function friendlyAuthError(e: { message?: string; code?: string; status?: number }): Error {
   const msg = e.message ?? '';
   if (e.code === 'PGRST202' || e.code === 'PGRST205' || msg.includes('schema cache')) {
-    return new Error(
+    return setupError(
       'Server chưa được cài đặt tài khoản: hãy chạy file SQL 20261110030000_accounts_friends_reviews.sql trong Supabase.'
     );
   }
   if (msg.includes('Database error saving new user')) {
-    return new Error('Không tạo được hồ sơ người dùng. Kiểm tra lại file SQL tài khoản đã chạy đủ chưa.');
+    return setupError('Không tạo được hồ sơ người dùng. Kiểm tra lại file SQL tài khoản đã chạy đủ chưa.');
   }
-  if (msg.includes('rate limit')) {
-    return new Error('Gửi email quá nhiều lần. Đợi khoảng 1 giờ, hoặc tắt "Confirm email" trong Supabase.');
+  if (msg.includes('rate limit') || e.status === 429) {
+    return new Error('Bạn thao tác hơi nhanh, đợi một lát rồi thử lại nhé.');
   }
   if (msg.includes('already registered') || msg.includes('already been registered')) {
     return new Error('Email này đã có tài khoản. Chuyển sang Đăng nhập nhé.');
   }
   if (msg.includes('Invalid login')) return new Error('Sai email hoặc mật khẩu.');
   if (msg.includes('Email not confirmed')) {
-    return new Error('Email chưa được xác nhận. Mở link trong hộp thư (hoặc tắt "Confirm email" trong Supabase).');
+    return new Error('Email chưa được xác nhận. Mở link trong hộp thư để xác nhận rồi đăng nhập lại.');
   }
   if (msg.includes('valid email') || msg.includes('invalid format')) {
     return new Error('Email không hợp lệ.');
   }
   if (msg.includes('Password should be')) return new Error('Mật khẩu quá yếu, cần ít nhất 6 ký tự.');
-  if (msg.includes('Network request failed')) return new Error('Không có kết nối mạng.');
-  return new Error(msg || 'Có lỗi xảy ra, thử lại nhé.');
+  if (msg.includes('Token has expired or is invalid') || msg.includes('otp_expired')) {
+    return new Error('Mã không đúng hoặc đã hết hạn.');
+  }
+  if (msg.includes('security purposes')) return new Error('Đợi 1 phút rồi gửi lại mã nhé.');
+  // SMTP mặc định của Supabase chỉ gửi được tới email thành viên team (xem README → Trước khi phát hành)
+  if (msg.includes('not authorized') || e.code === 'email_address_not_authorized') {
+    return setupError('Supabase chưa cấu hình SMTP riêng nên chưa gửi được email: xem README → Trước khi phát hành.');
+  }
+  if (msg.includes('different from the old')) return new Error('Mật khẩu mới phải khác mật khẩu cũ.');
+  if (msg.includes('Network request failed') || msg.includes('Failed to fetch')) {
+    return new Error('Không có kết nối mạng.');
+  }
+  return new Error(msg || GENERIC_ERROR);
 }
 
 export const USERNAME_RULE = /^[a-z0-9_.]{3,20}$/;
@@ -180,6 +193,7 @@ export async function signUp(input: {
   if (!USERNAME_RULE.test(username)) {
     throw new Error('Username 3–20 ký tự, chỉ gồm chữ thường không dấu, số, "_" hoặc ".".');
   }
+  if (hasProfanity(username)) throw new Error('Username này không dùng được, chọn tên khác nhé.');
 
   const { data: available, error: checkError } = await supabase.rpc('is_username_available', {
     name: username,
@@ -190,7 +204,7 @@ export async function signUp(input: {
   const { data, error } = await supabase.auth.signUp({
     email: input.email.trim(),
     password: input.password,
-    options: { data: { username, display_name: input.displayName.trim() || username } },
+    options: { data: { username, display_name: cleanText(input.displayName).trim() || username } },
   });
   if (error) throw friendlyAuthError(error);
   // Nếu Supabase còn bật "Confirm email" thì chưa có phiên đăng nhập ngay
@@ -205,4 +219,26 @@ export async function signIn(email: string, password: string) {
 export async function signOut() {
   await unregisterPush();
   await supabase.auth.signOut();
+}
+
+// ---------- Quên mật khẩu: mã gửi qua email ----------
+
+export async function sendPasswordResetCode(email: string) {
+  const { error } = await supabase.auth.resetPasswordForEmail(email.trim());
+  if (error) throw friendlyAuthError(error);
+}
+
+/** Mã trong email đúng → đăng nhập luôn rồi đặt mật khẩu mới */
+export async function resetPasswordWithCode(email: string, code: string, newPassword: string) {
+  if (newPassword.length < 6) throw new Error('Mật khẩu mới cần ít nhất 6 ký tự.');
+  const address = email.trim().toLowerCase();
+  const { data } = await supabase.auth.getSession();
+  // Lần trước mã đã đúng (đã đăng nhập) nhưng đặt mật khẩu lỗi → không cần mã nữa (mã chỉ dùng được 1 lần)
+  if (data.session?.user.email?.toLowerCase() !== address) {
+    const { error } = await supabase.auth.verifyOtp({ email: address, token: code.trim(), type: 'recovery' });
+    if (error) throw friendlyAuthError(error);
+  }
+  const { error } = await supabase.auth.updateUser({ password: newPassword });
+  // Mật khẩu mới trùng mật khẩu cũ → coi như xong
+  if (error && !error.message.includes('different from the old')) throw friendlyAuthError(error);
 }

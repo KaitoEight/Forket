@@ -2,12 +2,14 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import { Image } from 'expo-image';
 import { router } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { Linking, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Linking, Modal, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { Text } from '@/components/AppText';
 import { Avatar } from '@/components/Avatar';
 import { tagLabel } from '@/constants/placeTags';
 import { colors, radius } from '@/constants/theme';
+import { formatInviteTime } from '@/lib/inviteTime';
 import type { ChatPlace, Vote } from '@/services/chatService';
 import { fetchPlacesByIds, type MapPlace } from '@/services/placeService';
 import { toggleMustTry, useMustTryIds } from '@/services/mustTryService';
@@ -33,19 +35,6 @@ function loadStats(id: string) {
     pending.set(id, p);
   }
   return p;
-}
-
-/** "19:00 hôm nay" · "19:00 ngày mai" · "19:00 thứ Sáu 14/11" · "đã qua" */
-function formatInviteTime(iso: string) {
-  const at = new Date(iso);
-  if (Number.isNaN(at.getTime())) return '';
-  const time = at.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
-  const startOfDay = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
-  const days = Math.round((startOfDay(at) - startOfDay(new Date())) / 86_400_000);
-  if (at.getTime() < Date.now() && days <= 0) return days === 0 ? `${time} hôm nay · đã qua` : `${time} · đã qua`;
-  if (days === 0) return `${time} hôm nay`;
-  if (days === 1) return `${time} ngày mai`;
-  return `${time} ${at.toLocaleDateString('vi-VN', { weekday: 'long', day: '2-digit', month: '2-digit' })}`;
 }
 
 type Props = {
@@ -365,7 +354,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 6,
     paddingVertical: 2,
   },
-  ratingText: { color: '#fff', fontWeight: '800', fontSize: 11 },
+  ratingText: { color: colors.onCaramel, fontWeight: '800', fontSize: 12 },
   info: { padding: 12, gap: 3 },
   name: { color: colors.text, fontWeight: '800', fontSize: 16 },
   tags: { color: colors.brown, fontSize: 12, fontWeight: '700' },
@@ -414,7 +403,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  avatarMoreText: { color: colors.accent, fontSize: 10, fontWeight: '800' },
+  avatarMoreText: { color: colors.accent, fontSize: 11, fontWeight: '800' },
   sheetBackdrop: { flex: 1, backgroundColor: colors.overlay },
   sheetFlex: { flex: 1 },
   sheet: {

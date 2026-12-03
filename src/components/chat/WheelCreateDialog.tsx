@@ -6,11 +6,10 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
-  Text,
-  TextInput,
   View,
 } from 'react-native';
 
+import { Text, TextInput } from '@/components/AppText';
 import { colors, radius } from '@/constants/theme';
 import { WHEEL_MODES, type WheelMode } from '@/services/wheelService';
 
@@ -150,7 +149,7 @@ const styles = StyleSheet.create({
   chipOn: { backgroundColor: colors.accent, borderColor: colors.accent },
   chipText: { color: colors.text, fontWeight: '600', fontSize: 14 },
   chipTextOn: { color: colors.onAccent },
-  warn: { color: colors.caramel, fontSize: 13, fontWeight: '600' },
+  warn: { color: colors.caramelText, fontSize: 13, fontWeight: '600' },
   error: { color: colors.danger, fontSize: 14, fontWeight: '600' },
   actions: { flexDirection: 'row', justifyContent: 'flex-end', gap: 10, marginTop: 6 },
   ghost: { paddingHorizontal: 16, height: 44, justifyContent: 'center' },

@@ -1,7 +1,8 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useState } from 'react';
-import { Pressable, StyleSheet, Text } from 'react-native';
+import { Pressable, StyleSheet } from 'react-native';
 
+import { Text } from '@/components/AppText';
 import { appAlert } from '@/lib/appAlert';
 
 type Props = {
@@ -14,10 +15,12 @@ type Props = {
   tone: { main: string; soft: string; onText: string; offText: string };
   /** Chỉ icon */
   compact?: boolean;
+  /** Ô vuông bo góc 48px, không viền (hàng nút của thẻ quán) */
+  tile?: boolean;
 };
 
 /** Nút bật / tắt một danh sách quán của tôi ("Yêu thích"…) */
-export function PlaceListButton({ placeId, active, toggle, icon, label, tone, compact }: Props) {
+export function PlaceListButton({ placeId, active, toggle, icon, label, tone, compact, tile }: Props) {
   const [busy, setBusy] = useState(false);
 
   const press = async () => {
@@ -41,10 +44,11 @@ export function PlaceListButton({ placeId, active, toggle, icon, label, tone, co
         styles.btn,
         compact && styles.compact,
         { borderColor: tone.main, backgroundColor: active ? tone.main : tone.soft },
+        tile && styles.tile,
         pressed && styles.pressed,
       ]}
     >
-      <Ionicons name={active ? icon.on : icon.off} size={17} color={active ? tone.onText : tone.main} />
+      <Ionicons name={active ? icon.on : icon.off} size={tile ? 20 : 17} color={active ? tone.onText : tone.main} />
       {!compact && <Text style={[styles.text, { color: active ? tone.onText : tone.offText }]}>{active ? label.on : label.off}</Text>}
     </Pressable>
   );
@@ -62,6 +66,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
   },
   compact: { width: 44, paddingHorizontal: 0 },
+  tile: { width: 48, height: 48, borderRadius: 14, borderWidth: 0 },
   pressed: { opacity: 0.8 },
   text: { fontWeight: '800', fontSize: 14 },
 });

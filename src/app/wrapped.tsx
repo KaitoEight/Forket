@@ -1,9 +1,10 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, Share, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, ScrollView, Share, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { Text } from '@/components/AppText';
 import { ScreenHeader } from '@/components/SettingsUI';
 import { tagLabel } from '@/constants/placeTags';
 import { colors, radius, statusBarStyle } from '@/constants/theme';
@@ -47,7 +48,7 @@ export default function WrappedScreen() {
       ) : !data ? (
         <ActivityIndicator color={colors.accent} style={styles.loader} />
       ) : data.checkIns === 0 ? (
-        <Text style={styles.empty}>Năm nay bạn chưa check-in món nào. Chụp món đầu tiên để có tổng kết nhé!</Text>
+        <Text style={styles.empty}>Năm nay chưa có món nào</Text>
       ) : (
         <ScrollView contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 32 }]}>
           <View style={styles.hero}>
@@ -172,7 +173,7 @@ const styles = StyleSheet.create({
   },
   cardTitle: { color: colors.textMuted, fontSize: 12, fontWeight: '700', textTransform: 'uppercase' },
   rankRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 4 },
-  rank: { color: colors.caramel, fontWeight: '900', fontSize: 20, width: 22 },
+  rank: { color: colors.caramelText, fontWeight: '900', fontSize: 20, width: 22 },
   rankName: { flex: 1, color: colors.text, fontWeight: '700', fontSize: 16 },
   rankCount: { color: colors.textMuted, fontWeight: '700', fontSize: 14 },
   pair: { flexDirection: 'row', gap: 12 },

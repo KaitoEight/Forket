@@ -1,11 +1,13 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useState, type ReactNode } from 'react';
-import { FlatList, Modal, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { FlatList, Modal, Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { Text } from '@/components/AppText';
 import { Avatar } from '@/components/Avatar';
 import { ZoomableImage } from '@/components/ZoomableImage';
+import { colors } from '@/constants/theme';
 import { timeAgo } from '@/services/postService';
 
 export type ViewerPhoto = {
@@ -64,7 +66,9 @@ export function PhotoViewer({ photos, index, onClose, title, footer }: Props) {
         <View style={[styles.top, { paddingTop: insets.top + 8 }]} pointerEvents="box-none">
           <Text style={styles.title} numberOfLines={1}>
             {title ?? ''}
-            {photos.length > 1 ? `  ${current + 1}/${photos.length}` : ''}
+            {photos.length > 1 ? (
+              <Text style={styles.counter}>{`${title ? '   ' : ''}${current + 1}/${photos.length}`}</Text>
+            ) : null}
           </Text>
           <Pressable style={styles.close} onPress={onClose} accessibilityLabel="Đóng" hitSlop={8}>
             <Ionicons name="close" size={26} color="#fff" />
@@ -110,7 +114,8 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     gap: 12,
   },
-  title: { flex: 1, color: '#fff', fontWeight: '800', fontSize: 16 },
+  title: { flex: 1, color: colors.onPhoto, fontWeight: '800', fontSize: 16 },
+  counter: { color: 'rgba(255,255,255,0.65)', fontWeight: '600', fontSize: 14 },
   close: {
     width: 44,
     height: 44,
@@ -121,7 +126,7 @@ const styles = StyleSheet.create({
   },
   bottom: { position: 'absolute', left: 0, right: 0, bottom: 0, paddingHorizontal: 20, gap: 8 },
   authorRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  author: { color: '#fff', fontWeight: '800', fontSize: 14 },
+  author: { color: colors.onPhoto, fontWeight: '800', fontSize: 14 },
   time: { color: 'rgba(255,255,255,0.7)', fontSize: 13 },
-  caption: { color: '#fff', fontSize: 15, lineHeight: 21 },
+  caption: { color: colors.onPhoto, fontSize: 15, lineHeight: 21 },
 });

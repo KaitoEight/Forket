@@ -6,12 +6,11 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
-  Text,
-  TextInput,
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { Text, TextInput } from '@/components/AppText';
 import { colors, radius } from '@/constants/theme';
 import { MAX_AMOUNT, formatMoney, parseAmount } from '@/lib/money';
 import type { BillItem, BillItemInput } from '@/services/chatService';
@@ -113,7 +112,7 @@ export function BillItemSheet({ people, item, onClose, onSave, onDelete }: Props
                 const picked = people.find((p) => p.id === userId);
                 if (picked && picked.display_name !== t) setUserId(null);
               }}
-              placeholder="Tên người ăn (gõ tên nếu không có trong chat)"
+              placeholder="Tên người ăn"
               placeholderTextColor={colors.textMuted}
               maxLength={40}
             />

@@ -12,13 +12,12 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
-  Text,
-  TextInput,
   useWindowDimensions,
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { Text, TextInput } from '@/components/AppText';
 import { Avatar } from '@/components/Avatar';
 import FreeFoodMap, { type FoodMapHandle, type MapViewport } from '@/components/FreeFoodMap';
 import { FriendFilterSheet } from '@/components/FriendFilterSheet';
@@ -30,7 +29,7 @@ import { MustTryButton } from '@/components/MustTryButton';
 import { WhatToEatSheet } from '@/components/WhatToEatSheet';
 import { useShake } from '@/hooks/useShake';
 import { StarRating } from '@/components/StarRating';
-import { placeInGroup, tagLabel, tagsInGroup, useCategories, type PlaceGroup } from '@/constants/placeTags';
+import { MAX_PLACE_TAGS, placeInGroup, tagLabel, tagsInGroup, useCategories, type PlaceGroup } from '@/constants/placeTags';
 import { colors, radius, shadow, statusBarStyle } from '@/constants/theme';
 import { useAuth, type Profile } from '@/lib/auth';
 import { fetchFriends } from '@/services/friendService';
@@ -47,6 +46,7 @@ import {
   formatDistance,
   priceLevelLabel,
   getQuickPosition,
+  LocationPermissionError,
   releasePlace,
   searchPlaces,
   subscribeToPlaceChanges,
@@ -58,6 +58,10 @@ import {
 import { fetchPostsByPlace, timeAgo, type PlacePhoto } from '@/services/postService';
 import { fetchMyPosts, groupVisits, type VisitedPlace } from '@/services/profileService';
 import { appAlert, type AppAlertButton } from '@/lib/appAlert';
+import { askOpenSettings } from '@/lib/permissions';
+import { pageMeta } from '@/lib/pageMeta';
+
+export const generateMetadata = pageMeta('Forket');
 
 const MIN_ZOOM = 12; // Phóng xa hơn mức này thì không tải quán (quá nhiều)
 const FOCUS_ZOOM = 16;
@@ -125,7 +129,8 @@ export default function MapScreen() {
 
   // ---------- Bộ lọc ----------
   const [group, setGroup] = useState<PlaceGroup | null>(null);
-  const [subTag, setSubTag] = useState<string | null>(null);
+  // Nhiều loại con cùng lúc (VD: Cà phê + Trà sữa) → quán khớp BẤT KỲ loại nào
+  const [subTags, setSubTags] = useState<string[]>([]);
   const [onlyPhotos, setOnlyPhotos] = useState(false);
   const [onlyTop, setOnlyTop] = useState(false);
   const [onlyFav, setOnlyFav] = useState(false);
@@ -225,15 +230,15 @@ export default function MapScreen() {
     () =>
       places.filter((p) => {
         if (visitedBy && !visitedBy.has(p.id)) return false;
-        if (subTag) {
-          if (!p.tags.includes(subTag)) return false;
+        if (subTags.length > 0) {
+          if (!subTags.some((t) => p.tags.includes(t))) return false;
         } else if (group && !placeInGroup(p.tags, group)) return false;
         if (onlyPhotos && p.post_count === 0) return false;
         if (onlyTop && (p.avg_rating ?? 0) < 4) return false;
         if (onlyFav && !favIds.has(p.id)) return false;
         return true;
       }),
-    [places, visitedBy, group, subTag, onlyPhotos, onlyTop, onlyFav, favIds]
+    [places, visitedBy, group, subTags, onlyPhotos, onlyTop, onlyFav, favIds]
   );
 
   const addPlaces = (list: MapPlace[]) => {
@@ -456,7 +461,8 @@ export default function MapScreen() {
       mapRef.current?.setUser(c.latitude, c.longitude);
       mapRef.current?.focus(c.latitude, c.longitude, FOCUS_ZOOM);
     } catch (e) {
-      console.warn('Không lấy được vị trí:', e);
+      if (e instanceof LocationPermissionError && e.blocked) askOpenSettings('Cần quyền vị trí');
+      else console.warn('Không lấy được vị trí:', e);
     }
   };
 
@@ -581,7 +587,7 @@ export default function MapScreen() {
   );
 
   const chooseGroup = (g: PlaceGroup | null) => {
-    setSubTag(null);
+    setSubTags([]);
     setGroup((cur) => (cur === g ? null : g));
   };
 
@@ -638,22 +644,16 @@ export default function MapScreen() {
             onChangeText={setQuery}
             onFocus={openSearch}
             onSubmitEditing={() => results[0] && pickResult(results[0])}
-            placeholder="Tìm quán đã lưu trên Forket…"
+            placeholder="Tìm quán"
             placeholderTextColor={colors.textMuted}
             returnKeyType="search"
             autoCorrect={false}
           />
           {searching && <ActivityIndicator size="small" color={colors.textMuted} />}
           {!!query && !searching && (
-            <Pressable hitSlop={8} onPress={() => setQuery('')}>
+            <Pressable hitSlop={12} onPress={() => setQuery('')} accessibilityRole="button" accessibilityLabel="Xoá nội dung tìm kiếm">
               <Ionicons name="close-circle" size={18} color={colors.textMuted} />
             </Pressable>
-          )}
-          {!searchOpen && (
-            <View style={styles.brandPill}>
-              <Ionicons name="leaf" size={12} color={colors.accent} />
-              <Text style={styles.brandPillText}>Forket</Text>
-            </View>
           )}
         </View>
 
@@ -699,7 +699,7 @@ export default function MapScreen() {
                   label="Bỏ lọc"
                   onPress={() => {
                     setGroup(null);
-                    setSubTag(null);
+                    setSubTags([]);
                     setOnlyPhotos(false);
                     setOnlyTop(false);
                     setOnlyFav(false);
@@ -715,8 +715,10 @@ export default function MapScreen() {
                     key={t.key}
                     small
                     label={t.label}
-                    active={subTag === t.key}
-                    onPress={() => setSubTag((cur) => (cur === t.key ? null : t.key))}
+                    active={subTags.includes(t.key)}
+                    onPress={() =>
+                      setSubTags((cur) => (cur.includes(t.key) ? cur.filter((k) => k !== t.key) : [...cur, t.key]))
+                    }
                   />
                 ))}
               </ScrollView>
@@ -756,6 +758,7 @@ export default function MapScreen() {
             style={[styles.card, { maxHeight: windowHeight * 0.65 }]}
             onLayout={(e) => setCardHeight(e.nativeEvent.layout.height)}
           >
+            <View style={styles.grabber} />
             <View style={styles.cardHeader}>
               <Pressable
                 style={styles.cardThumb}
@@ -765,7 +768,7 @@ export default function MapScreen() {
                 {selected.cover_url ? (
                   <Image source={{ uri: selected.cover_url }} style={StyleSheet.absoluteFill} contentFit="cover" />
                 ) : (
-                  <Text style={styles.cardThumbEmoji}>🍜</Text>
+                  <Ionicons name="restaurant" size={28} color={colors.caramel} />
                 )}
                 {selected.avg_rating != null && (
                   <View style={styles.cardThumbBadge}>
@@ -793,38 +796,95 @@ export default function MapScreen() {
                   {[distance, `${selected.post_count} ảnh`, selected.address].filter(Boolean).join(' · ')}
                 </Text>
               </View>
-              {perm && (perm.can_edit_tags || perm.is_owner) && (
-                <IconButton icon="ellipsis-horizontal" label="Quản lý quán" onPress={() => placeMenu(selected)} />
-              )}
-              <IconButton icon="close" label="Đóng" onPress={() => selectPlace(null)} />
+              <View style={styles.cardHeaderBtns}>
+                {perm && (perm.can_edit_tags || perm.is_owner) && (
+                  <IconButton icon="ellipsis-horizontal" label="Quản lý quán" subtle size={18} onPress={() => placeMenu(selected)} />
+                )}
+                <IconButton icon="close" label="Đóng" subtle size={18} onPress={() => selectPlace(null)} />
+              </View>
+            </View>
+
+            {/* Hành động chính: luôn thấy ngay, không phải cuộn */}
+            <View style={styles.cardActions}>
+              <Pressable
+                style={({ pressed }) => [styles.actionBtn, styles.checkinBtn, pressed && styles.actionPressed]}
+                onPress={() =>
+                  router.push({ pathname: '/camera', params: { placeId: selected.id, placeName: selected.name } })
+                }
+              >
+                <Ionicons name="camera" size={18} color={colors.onAccent} />
+                <Text style={styles.actionText}>Check-in</Text>
+              </Pressable>
+              <Pressable
+                style={({ pressed }) => [styles.actionBtn, styles.directionsBtn, pressed && styles.actionPressed]}
+                onPress={() => openDirections(selected)}
+              >
+                <Ionicons name="navigate" size={17} color={colors.accentText} />
+                <Text style={[styles.actionText, styles.directionsText]}>Chỉ đường</Text>
+              </Pressable>
+              <MustTryButton placeId={selected.id} compact tile />
+              <Pressable
+                style={({ pressed }) => [styles.actionTile, pressed && styles.actionPressed]}
+                accessibilityLabel="Gửi vào chat"
+                onPress={() => router.push({ pathname: '/share-place', params: { placeId: selected.id } })}
+              >
+                <Ionicons name="paper-plane" size={19} color={colors.caramelText} />
+              </Pressable>
             </View>
 
             <ScrollView contentContainerStyle={[styles.cardBody, { paddingBottom: 16 }]} keyboardShouldPersistTaps="handled">
               {(selected.tags.length > 0 || perm?.can_edit_tags) && (
                 <View style={styles.tagRow}>
                   {selected.tags.map((t) => (
-                    <View key={t} style={styles.tag}>
+                    <Pressable
+                      key={t}
+                      style={styles.tag}
+                      onPress={perm?.can_edit_tags ? () => setEditing(true) : undefined}
+                      disabled={!perm?.can_edit_tags}
+                      accessibilityHint={perm?.can_edit_tags ? 'Sửa loại quán' : undefined}
+                    >
                       <Text style={styles.tagText}>{tagLabel(t)}</Text>
-                    </View>
+                    </Pressable>
                   ))}
-                  {selected.tags.length === 0 && perm?.can_edit_tags && (
-                    <Pressable style={[styles.tag, styles.tagAdd]} onPress={() => setEditing(true)}>
-                      <Ionicons name="add" size={13} color={colors.accent} />
-                      <Text style={[styles.tagText, styles.tagAddText]}>Thêm loại quán</Text>
+                  {perm?.can_edit_tags && (
+                    <Pressable
+                      style={[styles.tag, styles.tagAdd]}
+                      onPress={() => setEditing(true)}
+                      hitSlop={6}
+                      accessibilityRole="button"
+                    >
+                      <Ionicons
+                        name={selected.tags.length < MAX_PLACE_TAGS ? 'add' : 'create-outline'}
+                        size={13}
+                        color={colors.accentText}
+                      />
+                      <Text style={[styles.tagText, styles.tagAddText]}>
+                        {selected.tags.length === 0
+                          ? 'Thêm loại quán'
+                          : selected.tags.length < MAX_PLACE_TAGS
+                            ? 'Thêm loại'
+                            : 'Sửa loại'}
+                      </Text>
                     </Pressable>
                   )}
                 </View>
               )}
 
               {(info?.open_hours || info?.price_level) && (
-                <Text style={styles.infoLine}>
-                  {[
-                    info.open_hours ? `🕒 ${info.open_hours}` : null,
-                    info.price_level ? `💰 ${priceLevelLabel(info.price_level)}/người` : null,
-                  ]
-                    .filter(Boolean)
-                    .join('   ')}
-                </Text>
+                <View style={styles.infoRow}>
+                  {info.open_hours && (
+                    <View style={styles.infoItem}>
+                      <Ionicons name="time-outline" size={15} color={colors.textMuted} />
+                      <Text style={styles.infoLine}>{info.open_hours}</Text>
+                    </View>
+                  )}
+                  {info.price_level && (
+                    <View style={styles.infoItem}>
+                      <Ionicons name="wallet-outline" size={15} color={colors.textMuted} />
+                      <Text style={styles.infoLine}>{priceLevelLabel(info.price_level)}/người</Text>
+                    </View>
+                  )}
+                </View>
               )}
 
               {topDishes.length > 0 && (
@@ -879,30 +939,6 @@ export default function MapScreen() {
                   </Pressable>
                 ))}
               </ScrollView>
-
-              <View style={styles.cardActions}>
-                <Pressable style={[styles.actionBtn, styles.directionsBtn]} onPress={() => openDirections(selected)}>
-                  <Ionicons name="navigate" size={17} color={colors.onAccent} />
-                  <Text style={styles.actionText}>Chỉ đường</Text>
-                </Pressable>
-                <Pressable
-                  style={[styles.actionBtn, styles.checkinBtn]}
-                  onPress={() =>
-                    router.push({ pathname: '/camera', params: { placeId: selected.id, placeName: selected.name } })
-                  }
-                >
-                  <Ionicons name="camera" size={17} color={colors.onAccent} />
-                  <Text style={styles.actionText}>Check-in</Text>
-                </Pressable>
-                <MustTryButton placeId={selected.id} compact />
-                <Pressable
-                  style={[styles.actionBtn, styles.shareBtn]}
-                  accessibilityLabel="Gửi vào chat"
-                  onPress={() => router.push({ pathname: '/share-place', params: { placeId: selected.id } })}
-                >
-                  <Ionicons name="paper-plane" size={17} color={colors.onAccent} />
-                </Pressable>
-              </View>
 
               <PlaceReviews
                 key={selected.id}
@@ -982,7 +1018,13 @@ function Chip({
   caret?: boolean;
 }) {
   return (
-    <Pressable style={[styles.chip, small && styles.chipSmall, active && styles.chipActive]} onPress={onPress}>
+    <Pressable
+      style={({ pressed }) => [styles.chip, small && styles.chipSmall, active && styles.chipActive, pressed && styles.chipPressed]}
+      onPress={onPress}
+      hitSlop={4}
+      accessibilityRole="button"
+      accessibilityState={{ selected: !!active }}
+    >
       {icon && <Ionicons name={icon} size={13} color={active ? colors.onAccent : colors.caramel} />}
       <Text style={[styles.chipText, active && styles.chipTextActive]}>{label}</Text>
       {caret && <Ionicons name="chevron-down" size={12} color={active ? colors.onAccent : colors.textMuted} />}
@@ -1045,7 +1087,7 @@ function SearchPanel({
         ) : recent === null ? (
           <ActivityIndicator color={colors.accent} style={styles.panelLoader} />
         ) : recent.length === 0 ? (
-          <Text style={styles.panelEmpty}>Bạn chưa check-in quán nào. Gõ tên quán để tìm nhé.</Text>
+          <Text style={styles.panelEmpty}>Chưa check-in quán nào</Text>
         ) : (
           <>
             <Text style={styles.panelTitle}>Đã đi gần đây</Text>
@@ -1138,16 +1180,6 @@ const styles = StyleSheet.create({
     ...shadow,
   },
   searchInput: { flex: 1, color: colors.text, fontSize: 15, height: '100%' },
-  brandPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    backgroundColor: colors.accentSoft,
-    paddingHorizontal: 10,
-    paddingVertical: 7,
-    borderRadius: radius.pill,
-  },
-  brandPillText: { color: colors.accent, fontWeight: '900', fontSize: 12 },
   chips: { paddingHorizontal: 16, gap: 8 },
   chip: {
     flexDirection: 'row',
@@ -1162,6 +1194,7 @@ const styles = StyleSheet.create({
   },
   chipSmall: { height: 32, paddingHorizontal: 12 },
   chipActive: { backgroundColor: colors.accent, borderColor: colors.accent },
+  chipPressed: { opacity: 0.75 },
   chipText: { color: colors.text, fontWeight: '700', fontSize: 13 },
   chipTextActive: { color: colors.onAccent },
   statusPill: {
@@ -1212,25 +1245,31 @@ const styles = StyleSheet.create({
   cardWrap: { position: 'absolute', left: 0, right: 0, bottom: 0 },
   card: {
     backgroundColor: colors.surface,
-    borderTopLeftRadius: 28,
-    borderTopRightRadius: 28,
-    borderWidth: 1,
-    borderBottomWidth: 0,
-    borderColor: colors.border,
-    paddingTop: 16,
+    borderTopLeftRadius: radius.sheet,
+    borderTopRightRadius: radius.sheet,
+    paddingTop: 8,
     gap: 14,
     ...shadow,
+    shadowOffset: { width: 0, height: -4 },
   },
+  grabber: {
+    alignSelf: 'center',
+    width: 40,
+    height: 5,
+    borderRadius: 3,
+    backgroundColor: colors.border,
+    marginBottom: 2,
+  },
+  cardHeaderBtns: { flexDirection: 'row', gap: 8, alignSelf: 'flex-start' },
   cardThumb: {
-    width: 72,
-    height: 72,
-    borderRadius: 18,
+    width: 64,
+    height: 64,
+    borderRadius: 16,
     overflow: 'hidden',
     backgroundColor: colors.caramelSoft,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  cardThumbEmoji: { fontSize: 30 },
   cardThumbBadge: {
     position: 'absolute',
     left: 4,
@@ -1240,16 +1279,18 @@ const styles = StyleSheet.create({
     paddingVertical: 2,
     borderRadius: 8,
   },
-  cardThumbBadgeText: { color: '#fff', fontSize: 10, fontWeight: '800' },
-  cardActions: { flexDirection: 'row', gap: 10, paddingHorizontal: 16 },
+  cardThumbBadgeText: { color: colors.onCaramel, fontSize: 12, fontWeight: '800' },
+  cardActions: { flexDirection: 'row', gap: 8, paddingHorizontal: 16 },
   cardBody: { gap: 14 },
   ratingLine: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 4 },
   ratingText: { color: colors.text, fontWeight: '700', fontSize: 13 },
-  cardHeader: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 16 },
-  placeName: { color: colors.text, fontSize: 18, fontWeight: '800' },
+  cardHeader: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16 },
+  placeName: { color: colors.text, fontSize: 18, lineHeight: 24, fontWeight: '800' },
   placeMeta: { color: colors.textMuted, fontSize: 13, marginTop: 2, flexShrink: 1 },
   tagRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, paddingHorizontal: 16 },
-  infoLine: { color: colors.text, fontSize: 13, fontWeight: '600', paddingHorizontal: 16 },
+  infoRow: { flexDirection: 'row', flexWrap: 'wrap', columnGap: 16, rowGap: 6, paddingHorizontal: 16 },
+  infoItem: { flexDirection: 'row', alignItems: 'center', gap: 5 },
+  infoLine: { color: colors.text, fontSize: 13, fontWeight: '600' },
   dishBlock: { gap: 6, paddingHorizontal: 16 },
   dishTitle: { color: colors.textMuted, fontSize: 12, fontWeight: '700', textTransform: 'uppercase' },
   tagRowInner: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
@@ -1266,7 +1307,7 @@ const styles = StyleSheet.create({
   },
   tagText: { color: colors.brown, fontSize: 12, fontWeight: '700' },
   tagAdd: { backgroundColor: colors.accentSoft },
-  tagAddText: { color: colors.accent },
+  tagAddText: { color: colors.accentText },
   visitors: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 16 },
   photos: { paddingHorizontal: 16, gap: 8 },
   photo: {
@@ -1282,8 +1323,8 @@ const styles = StyleSheet.create({
     position: 'absolute',
     bottom: 6,
     left: 8,
-    color: '#fff',
-    fontSize: 11,
+    color: colors.onPhoto,
+    fontSize: 12,
     fontWeight: '700',
     textShadowColor: 'rgba(0,0,0,0.6)',
     textShadowRadius: 4,
@@ -1295,11 +1336,20 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
-    paddingVertical: 13,
-    borderRadius: 16,
+    height: 48,
+    borderRadius: radius.md,
   },
-  directionsBtn: { flex: 1, backgroundColor: colors.brown },
-  checkinBtn: { flex: 1, backgroundColor: colors.accent },
-  shareBtn: { width: 52, backgroundColor: colors.caramel },
-  actionText: { color: colors.onAccent, fontWeight: '800', fontSize: 15 },
+  checkinBtn: { flex: 1.15, backgroundColor: colors.accent },
+  directionsBtn: { flex: 1, backgroundColor: colors.accentSoft },
+  directionsText: { color: colors.accentText },
+  actionTile: {
+    width: 48,
+    height: 48,
+    borderRadius: radius.md,
+    backgroundColor: colors.caramelSoft,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  actionPressed: { opacity: 0.85, transform: [{ scale: 0.98 }] },
+  actionText: { color: colors.onAccent, fontWeight: '700', fontSize: 15 },
 });

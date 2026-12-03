@@ -1,17 +1,10 @@
 import { router } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useState } from 'react';
-import {
-  ActivityIndicator,
-  KeyboardAvoidingView,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TextInput,
-} from 'react-native';
+import { ActivityIndicator, KeyboardAvoidingView, Pressable, ScrollView, StyleSheet } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { Text, TextInput } from '@/components/AppText';
 import { FriendSelectList } from '@/components/chat/FriendSelectList';
 import { ScreenHeader } from '@/components/SettingsUI';
 import { colors, radius, statusBarStyle } from '@/constants/theme';
@@ -91,7 +84,7 @@ export default function NewGroupScreen() {
             friends={friends}
             selected={selected}
             onToggle={toggle}
-            emptyText="Bạn chưa có bạn bè nào. Kết bạn trước rồi tạo nhóm nhé."
+            emptyText="Chưa có bạn bè"
           />
         )}
       </ScrollView>

@@ -48,6 +48,9 @@ export default function FreeFoodMap(props: FoodMapProps) {
       javaScriptEnabled
       domStorageEnabled
       setSupportMultipleWindows={false}
+      // iOS: không bật xem trước link / chọn chữ khi giữ lâu trên bản đồ
+      allowsLinkPreview={false}
+      textInteractionEnabled={false}
       scrollEnabled={false}
       bounces={false}
       overScrollMode="never"

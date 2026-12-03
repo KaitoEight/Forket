@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from 'react';
 
 import { requireUserId } from '../lib/auth';
+import { setupError } from '../lib/setupError';
 import { supabase } from '../lib/supabase';
 
 /**
@@ -25,7 +26,7 @@ export function createPlaceListStore(opts: { table: string; label: string; sqlFi
     };
   };
   const wrapError = (e: { code?: string; message?: string }) => {
-    if (e.code === 'PGRST205' || e.code === '42P01') return new Error(needsSql);
+    if (e.code === 'PGRST205' || e.code === '42P01') return setupError(needsSql);
     return new Error(e.message ?? String(e));
   };
 

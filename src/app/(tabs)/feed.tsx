@@ -11,21 +11,24 @@ import {
   KeyboardAvoidingView,
   Pressable,
   StyleSheet,
-  Text,
-  TextInput,
   useWindowDimensions,
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { Text, TextInput } from '@/components/AppText';
 import { Avatar } from '@/components/Avatar';
 import { IconButton } from '@/components/IconButton';
+import { SHARE_ICON, ShareCardSheet, canShareCard, type ShareCardPost } from '@/components/ShareCardSheet';
+import { TabHeader } from '@/components/TabHeader';
 import { NotificationBell } from '@/components/NotificationBell';
 import { ZoomableImage } from '@/components/ZoomableImage';
+import { EmptyArt } from '@/components/EmptyArt';
 import { colors, radius, statusBarStyle } from '@/constants/theme';
 import { useKeyboardVisible } from '@/hooks/useKeyboardVisible';
 import { useAuth } from '@/lib/auth';
 import { replyToPost } from '@/services/chatService';
+import { blockUser } from '@/services/friendService';
 import { subscribeToPlaceEdits } from '@/services/placeService';
 import {
   fetchPostById,
@@ -69,6 +72,7 @@ export default function HistoryScreen() {
   const [currentId, setCurrentId] = useState<string | null>(null);
   const [bursts, setBursts] = useState<Burst[]>([]);
   const [toast, setToast] = useState<string | null>(null);
+  const [sharePost, setSharePost] = useState<ShareCardPost | null>(null);
 
   const listRef = useRef<FlatList<Post>>(null);
   const pageIndex = useRef(0);
@@ -216,6 +220,52 @@ export default function HistoryScreen() {
       },
     ]);
 
+  /** Bỏ ảnh khỏi Bảng tin (vừa báo cáo / vừa chặn người đăng) và chuyển sang ảnh kế bên */
+  const hidePosts = (shouldHide: (p: Post) => boolean, from: Post) => {
+    const idx = posts.findIndex((p) => p.id === from.id);
+    const rest = posts.filter((p) => !shouldHide(p));
+    const next =
+      posts.slice(idx + 1).find((p) => !shouldHide(p)) ??
+      posts
+        .slice(0, Math.max(0, idx))
+        .reverse()
+        .find((p) => !shouldHide(p)) ??
+      null;
+    setPosts((prev) => prev.filter((p) => !shouldHide(p)));
+    setCurrentId(next?.id ?? null);
+    pageIndex.current = next ? Math.max(0, rest.findIndex((p) => p.id === next.id)) : 0;
+  };
+
+  const reportPost = (post: Post) =>
+    askReport({ postId: post.id, userId: post.author?.id }, 'ảnh này', () =>
+      hidePosts((p) => p.id === post.id, post)
+    );
+
+  const blockAuthor = (post: Post) => {
+    const author = post.author;
+    if (!author) return;
+    appAlert(
+      `Chặn ${author.display_name}?`,
+      'Hai bạn sẽ huỷ kết bạn, không tìm thấy nhau, không nhắn tin và không thêm nhau vào nhóm được.',
+      [
+        { text: 'Thôi', style: 'cancel' },
+        {
+          text: 'Chặn',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              await blockUser(author.id);
+              hidePosts((p) => p.author?.id === author.id, post);
+              setToast(`Đã chặn ${author.display_name}`);
+            } catch (e: any) {
+              appAlert('Không chặn được', e?.message ?? String(e));
+            }
+          },
+        },
+      ]
+    );
+  };
+
   const showActivity = (post: Post) => {
     if (post.reactions.length === 0) return;
     const lines = post.reactions.map((r) => `${r.emoji}  ${r.user?.display_name ?? 'Bạn bè'}`);
@@ -227,11 +277,11 @@ export default function HistoryScreen() {
     if (error || posts.length === 0) {
       return (
         <View style={styles.empty}>
-          <Text style={styles.emptyEmoji}>{error ? '😵' : '🍜'}</Text>
+          <EmptyArt icon={error ? 'cloud-offline-outline' : 'camera-outline'} tone={error ? 'danger' : 'leaf'} />
           <Text style={styles.emptyText}>
             {error
               ? `Không tải được: ${error}`
-              : 'Chưa có ảnh nào. Chụp món đầu tiên, hoặc kết bạn để xem ảnh của bạn bè!'}
+              : 'Chưa có ảnh nào'}
           </Text>
           <Pressable style={styles.retryBtn} onPress={error ? retry : () => router.push('/camera')}>
             <Text style={styles.retryText}>{error ? 'Thử lại' : 'Check-in món đầu tiên'}</Text>
@@ -269,6 +319,9 @@ export default function HistoryScreen() {
             meId={meId}
             onPressReactions={() => showActivity(item)}
             onDelete={() => removePost(item)}
+            onShare={canShareCard ? () => setSharePost(item) : undefined}
+            onReport={() => reportPost(item)}
+            onBlock={() => blockAuthor(item)}
           />
         )}
       />
@@ -278,16 +331,15 @@ export default function HistoryScreen() {
   return (
     <View style={[styles.screen, { paddingTop: insets.top + 8 }]}>
       <StatusBar style={statusBarStyle} />
-      <View style={styles.header}>
-        <View style={styles.brand}>
-          <Ionicons name="leaf" size={20} color={colors.accent} />
-          <Text style={styles.title}>Bảng tin</Text>
-        </View>
-        <View style={styles.headerActions}>
-          <NotificationBell />
-          <IconButton icon="person-add-outline" label="Thêm bạn" onPress={() => router.push('/friends')} />
-        </View>
-      </View>
+      <TabHeader
+        title="Bảng tin"
+        actions={
+          <>
+            <NotificationBell />
+            <IconButton icon="person-add-outline" label="Thêm bạn" onPress={() => router.push('/friends')} />
+          </>
+        }
+      />
 
       <View
         style={styles.flex}
@@ -340,12 +392,15 @@ export default function HistoryScreen() {
               onReply={(text) => reply(currentPost, text)}
               onShowActivity={() => showActivity(currentPost)}
               onDelete={() => removePost(currentPost)}
+              onShare={canShareCard ? () => setSharePost(currentPost) : undefined}
             />
           ) : (
             <View style={styles.actionPlaceholder} />
           )}
         </View>
       </KeyboardAvoidingView>
+
+      <ShareCardSheet post={sharePost} onClose={() => setSharePost(null)} />
     </View>
   );
 }
@@ -357,6 +412,9 @@ function PostPage({
   meId,
   onPressReactions,
   onDelete,
+  onShare,
+  onReport,
+  onBlock,
 }: {
   post: Post;
   size: number;
@@ -364,6 +422,10 @@ function PostPage({
   meId: string | undefined;
   onPressReactions: () => void;
   onDelete: () => void;
+  /** Chia sẻ thẻ ảnh ra app khác (không có trên web) */
+  onShare?: () => void;
+  onReport: () => void;
+  onBlock: () => void;
 }) {
   const isMine = post.author?.id === meId;
   const authorName = isMine ? 'Bạn' : (post.author?.display_name ?? 'Ai đó');
@@ -393,6 +455,16 @@ function PostPage({
             accessibilityLabel="Tuỳ chọn ảnh"
             onPress={() =>
               appAlert('Ảnh của bạn', undefined, [
+                ...(onShare
+                  ? [
+                      {
+                        text: 'Chia sẻ ảnh',
+                        icon: SHARE_ICON,
+                        // Đợi bảng chọn đóng hẳn rồi mới mở thẻ chia sẻ (2 Modal liền nhau dễ lỗi trên iOS)
+                        onPress: () => setTimeout(onShare, 300),
+                      } as const,
+                    ]
+                  : []),
                 { text: 'Xoá ảnh này', icon: 'trash-outline', style: 'destructive', onPress: onDelete },
                 { text: 'Đóng', style: 'cancel' },
               ])
@@ -408,10 +480,12 @@ function PostPage({
             accessibilityLabel="Tuỳ chọn ảnh"
             onPress={() =>
               appAlert('Ảnh của bạn bè', undefined, [
+                { text: 'Báo cáo ảnh này', icon: 'flag-outline', onPress: onReport },
                 {
-                  text: 'Báo cáo ảnh này',
-                  icon: 'flag-outline',
-                  onPress: () => askReport({ postId: post.id, userId: post.author?.id }, 'ảnh này'),
+                  text: `Chặn ${post.author?.display_name ?? 'người này'}`,
+                  icon: 'ban-outline',
+                  style: 'destructive',
+                  onPress: onBlock,
                 },
                 { text: 'Đóng', style: 'cancel' },
               ])
@@ -500,6 +574,7 @@ function ActionBar({
   onReply,
   onShowActivity,
   onDelete,
+  onShare,
 }: {
   post: Post;
   meId: string | undefined;
@@ -508,6 +583,7 @@ function ActionBar({
   onReply: (text: string) => Promise<boolean>;
   onShowActivity: () => void;
   onDelete: () => void;
+  onShare?: () => void;
 }) {
   const [text, setText] = useState('');
   const [sending, setSending] = useState(false);
@@ -518,12 +594,21 @@ function ActionBar({
       <View style={styles.mineRow}>
         <Pressable style={styles.activityPill} onPress={onShowActivity}>
           <Ionicons name="sparkles" size={16} color={colors.accent} />
-          <Text style={styles.activityText} numberOfLines={1}>
+          <Text style={styles.activityText} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.85}>
             {summary.length === 0
               ? 'Chưa có hoạt động nào'
               : summary.map((s) => `${s.emoji} ${s.count}`).join('   ')}
           </Text>
         </Pressable>
+        {onShare && (
+          <Pressable
+            style={({ pressed }) => [styles.deleteBtn, pressed && styles.dim]}
+            accessibilityLabel="Chia sẻ ảnh"
+            onPress={onShare}
+          >
+            <Ionicons name={SHARE_ICON} size={20} color={colors.accentText} />
+          </Pressable>
+        )}
         <Pressable
           style={({ pressed }) => [styles.deleteBtn, pressed && styles.dim]}
           accessibilityLabel="Xoá ảnh này"
@@ -646,17 +731,8 @@ function EmojiBurst({ emoji, onDone }: { emoji: string; onDone: () => void }) {
 }
 
 const styles = StyleSheet.create({
-  headerActions: { flexDirection: 'row', gap: 8 },
   screen: { flex: 1, backgroundColor: colors.bg },
   flex: { flex: 1 },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 16,
-  },
-  brand: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  title: { color: colors.text, fontSize: 22, fontWeight: '900' },
   page: { alignItems: 'center', justifyContent: 'center', gap: 14 },
   photo: {
     borderRadius: radius.viewfinder,
@@ -703,7 +779,6 @@ const styles = StyleSheet.create({
   },
   dishText: { color: colors.brown, fontWeight: '700', fontSize: 14 },
   empty: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12, padding: 32 },
-  emptyEmoji: { fontSize: 48 },
   emptyText: { color: colors.textMuted, fontSize: 15, textAlign: 'center' },
   retryBtn: {
     backgroundColor: colors.accent,
@@ -752,7 +827,7 @@ const styles = StyleSheet.create({
     paddingRight: 6,
     height: ACTION_BAR_HEIGHT,
   },
-  replyInput: { flex: 1, color: colors.text, fontSize: 15, height: '100%' },
+  replyInput: { flex: 1, minWidth: 0, color: colors.text, fontSize: 15, height: '100%' },
   emojiBtn: { width: 36, height: 40, alignItems: 'center', justifyContent: 'center', borderRadius: 20 },
   emojiBtnActive: { backgroundColor: colors.surfaceHigh },
   emoji: { fontSize: 22 },
@@ -768,7 +843,7 @@ const styles = StyleSheet.create({
   mineRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
+    gap: 8,
     alignSelf: 'stretch',
     marginHorizontal: 16,
   },
@@ -781,7 +856,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: colors.border,
     borderRadius: radius.pill,
-    paddingHorizontal: 18,
+    paddingHorizontal: 16,
     height: ACTION_BAR_HEIGHT,
   },
   deleteBtn: {
@@ -806,5 +881,5 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   actionPlaceholder: { height: ACTION_BAR_HEIGHT },
-  activityText: { color: colors.text, fontWeight: '700', fontSize: 15 },
+  activityText: { flexShrink: 1, color: colors.text, fontWeight: '700', fontSize: 14 },
 });

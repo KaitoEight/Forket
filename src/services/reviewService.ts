@@ -1,4 +1,5 @@
 import { requireUserId } from '../lib/auth';
+import { cleanText } from '../lib/profanity';
 import { supabase } from '../lib/supabase';
 
 export type Review = {
@@ -34,7 +35,7 @@ export async function saveReview(placeId: string, rating: number, comment?: stri
     updated_at: new Date().toISOString(),
   };
   // Chấm sao nhanh lúc đăng ảnh (comment = undefined) → giữ nguyên bình luận cũ
-  if (comment !== undefined) row.comment = comment?.trim() || null;
+  if (comment !== undefined) row.comment = cleanText(comment ?? '').trim() || null;
 
   const { error } = await supabase.from('reviews').upsert(row, { onConflict: 'place_id,user_id' });
   if (error) throw error;

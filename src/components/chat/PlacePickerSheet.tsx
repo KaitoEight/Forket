@@ -8,12 +8,11 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
-  Text,
-  TextInput,
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { Text, TextInput } from '@/components/AppText';
 import { InviteTimePicker } from '@/components/chat/InviteTimePicker';
 import { colors, radius } from '@/constants/theme';
 import { searchPlaces } from '@/services/placeService';
@@ -103,7 +102,7 @@ export function PlacePickerSheet({ visible, onClose, onSend }: Props) {
                   <ActivityIndicator color={colors.accent} style={styles.loader} />
                 ) : list.length === 0 ? (
                   <Text style={styles.empty}>
-                    {query.trim() ? 'Không tìm thấy quán nào.' : 'Bạn chưa check-in quán nào. Gõ tên quán để tìm.'}
+                    {query.trim() ? 'Không tìm thấy quán nào.' : 'Chưa check-in quán nào'}
                   </Text>
                 ) : (
                   list.map((p) => (
@@ -203,7 +202,7 @@ export function ModeStep({
 
       {mode === 'invite' && (
         <>
-          <Text style={styles.timeLabel}>Giờ hẹn (không bắt buộc — có giờ thì mình sẽ nhắc trước 30 phút)</Text>
+          <Text style={styles.timeLabel}>Giờ hẹn (tuỳ chọn)</Text>
           <InviteTimePicker value={inviteAt} onChange={setInviteAt} />
         </>
       )}

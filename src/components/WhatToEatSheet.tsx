@@ -1,18 +1,10 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { Image } from 'expo-image';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import {
-  ActivityIndicator,
-  Modal,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  Vibration,
-  View,
-} from 'react-native';
+import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, Vibration, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { Text } from '@/components/AppText';
 import { tagLabel } from '@/constants/placeTags';
 import { colors, radius } from '@/constants/theme';
 import { fetchConversations } from '@/services/chatService';
@@ -23,8 +15,10 @@ import {
   fetchPlacesInView,
   formatDistance,
   getQuickPosition,
+  LocationPermissionError,
   type MapPlace,
 } from '@/services/placeService';
+import { askOpenSettings } from '@/lib/permissions';
 
 type Pos = { latitude: number; longitude: number };
 type Candidate = { place: MapPlace; badges: string[] };
@@ -211,7 +205,8 @@ export function WhatToEatSheet({ userPos, onClose, onOpenPlace, onDirections, on
       const c = await getQuickPosition();
       setPos({ latitude: c.latitude, longitude: c.longitude });
     } catch (e) {
-      console.warn('Không lấy được vị trí:', e);
+      if (e instanceof LocationPermissionError && e.blocked) askOpenSettings('Cần quyền vị trí');
+      else console.warn('Không lấy được vị trí:', e);
     } finally {
       setLocating(false);
     }
@@ -271,14 +266,14 @@ export function WhatToEatSheet({ userPos, onClose, onOpenPlace, onDirections, on
             {near && !pos && (
               <Pressable style={styles.locate} onPress={locate} disabled={locating}>
                 {locating ? <ActivityIndicator color={colors.accent} /> : <Ionicons name="locate" size={16} color={colors.accent} />}
-                <Text style={styles.locateText}>Chưa có vị trí của bạn — bấm để cho phép</Text>
+                <Text style={styles.locateText}>Bật vị trí</Text>
               </Pressable>
             )}
 
             {/* Kết quả */}
             <View style={styles.resultBox}>
               {noSource ? (
-                <Text style={styles.empty}>Chọn ít nhất một nguồn ở trên nhé.</Text>
+                <Text style={styles.empty}>Chọn ít nhất 1 nguồn</Text>
               ) : error ? (
                 <Text style={styles.errorText}>{error}</Text>
               ) : loading && !shown ? (
@@ -356,7 +351,7 @@ export function WhatToEatSheet({ userPos, onClose, onOpenPlace, onDirections, on
               disabled={rolling || pool.length === 0}
             >
               <Ionicons name="shuffle" size={18} color={colors.onAccent} />
-              <Text style={styles.btnPrimaryText}>{rolling ? 'Đang quay…' : shown ? 'Quay lại' : 'Quay'}</Text>
+              <Text style={styles.btnPrimaryText}>{rolling ? 'Đang quay…' : shown ? 'Quay lần nữa' : 'Quay'}</Text>
             </Pressable>
           </View>
         </View>

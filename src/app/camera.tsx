@@ -11,13 +11,12 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
-  Text,
-  TextInput,
   useWindowDimensions,
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { Text, TextInput } from '@/components/AppText';
 import { IconButton } from '@/components/IconButton';
 import { LocationPickerSheet } from '@/components/LocationPickerSheet';
 import { StarRating } from '@/components/StarRating';
@@ -25,7 +24,9 @@ import { TagPicker } from '@/components/TagPicker';
 import { colors, radius, statusBarStyle } from '@/constants/theme';
 import { useKeyboardVisible } from '@/hooks/useKeyboardVisible';
 import { usePinch } from '@/hooks/usePinch';
+import { useRecheckOnForeground } from '@/hooks/useRecheckOnForeground';
 import { useVerticalSwipe } from '@/hooks/useVerticalSwipe';
+import { mustOpenSettings, openAppSettings } from '@/lib/permissions';
 import {
   contributeNewPlace,
   fetchNearbyRecommendations,
@@ -49,7 +50,9 @@ export default function CameraScreen() {
   const { width } = useWindowDimensions();
   const size = Math.min(width - 16, 520);
 
-  const [permission, requestPermission] = useCameraPermissions();
+  const [permission, requestPermission, getPermission] = useCameraPermissions();
+  // Vừa bật camera trong Cài đặt rồi quay lại → nhận quyền mới ngay
+  useRecheckOnForeground(getPermission);
   const cameraRef = useRef<CameraView>(null);
   const [facing, setFacing] = useState<CameraType>('back');
   const [flash, setFlash] = useState(false);
@@ -258,16 +261,21 @@ export default function CameraScreen() {
   if (!permission) return <View style={styles.screen} />;
 
   if (!permission.granted) {
+    const settings = mustOpenSettings(permission);
     return (
       <View style={[styles.screen, styles.permission]}>
         <StatusBar style={statusBarStyle} />
+        {/* Màn toàn màn hình trên iOS không vuốt xuống để đóng được → luôn có nút đóng */}
+        <View style={[styles.permissionClose, { top: insets.top + 8 }]}>
+          <IconButton icon="close" label="Đóng camera" onPress={() => goBack()} />
+        </View>
         <Ionicons name="camera" size={56} color={colors.accent} />
         <Text style={styles.permissionTitle}>Forket cần dùng camera</Text>
         <Text style={styles.permissionText}>
           để bạn chụp và chia sẻ món ngon cùng bạn bè.
         </Text>
-        <Pressable style={styles.primaryBtn} onPress={requestPermission}>
-          <Text style={styles.primaryBtnText}>Cho phép camera</Text>
+        <Pressable style={styles.primaryBtn} onPress={settings ? openAppSettings : requestPermission}>
+          <Text style={styles.primaryBtnText}>{settings ? 'Mở Cài đặt' : 'Cho phép camera'}</Text>
         </Pressable>
       </View>
     );
@@ -342,19 +350,15 @@ export default function CameraScreen() {
               </View>
             )}
 
-            {!photoUri && (
+            {!photoUri && zoom > 0.01 && (
               <View style={styles.zoomWrap} pointerEvents="box-none">
-                {zoom > 0.01 ? (
-                  <Pressable style={styles.zoomPill} onPress={() => setZoom(0)} accessibilityLabel="Đặt lại zoom">
-                    <Ionicons name="search" size={13} color={colors.onPhoto} />
-                    <View style={styles.zoomTrack}>
-                      <View style={[styles.zoomFill, { width: `${Math.round(zoom * 100)}%` }]} />
-                    </View>
-                    <Text style={styles.zoomText}>Đặt lại</Text>
-                  </Pressable>
-                ) : (
-                  <Text style={styles.zoomHint}>Chụm 2 ngón để zoom</Text>
-                )}
+                <Pressable style={styles.zoomPill} onPress={() => setZoom(0)} accessibilityLabel="Đặt lại zoom">
+                  <Ionicons name="search" size={13} color={colors.onPhoto} />
+                  <View style={styles.zoomTrack}>
+                    <View style={[styles.zoomFill, { width: `${Math.round(zoom * 100)}%` }]} />
+                  </View>
+                  <Text style={styles.zoomText}>Đặt lại</Text>
+                </Pressable>
               </View>
             )}
 
@@ -462,9 +466,9 @@ export default function CameraScreen() {
               {choice?.kind === 'new' && loc && (
                 <Text style={[styles.gpsHint, !loc.custom && loc.accuracy > 50 && styles.gpsHintWarn]}>
                   {loc.custom
-                    ? 'Quán mới sẽ được ghim đúng địa chỉ bạn đã chọn'
+                    ? 'Ghim theo địa chỉ đã chọn'
                     : loc.accuracy > 50
-                      ? `GPS lệch ±${Math.round(loc.accuracy)}m — ra chỗ thoáng để ghim chính xác hơn`
+                      ? `GPS lệch ±${Math.round(loc.accuracy)}m`
                       : `GPS chính xác ±${Math.round(loc.accuracy)}m`}
                 </Text>
               )}
@@ -481,7 +485,7 @@ export default function CameraScreen() {
             </Pressable>
           ) : photoUri ? (
             <>
-              <IconButton icon="close" label="Huỷ ảnh" size={30} onPress={discard} disabled={sending} />
+              <IconButton icon="close" label="Huỷ ảnh" size={28} large onPress={discard} disabled={sending} />
               <Pressable
                 accessibilityLabel="Gửi"
                 style={({ pressed }) => [styles.sendBtn, pressed && styles.pressed]}
@@ -501,7 +505,8 @@ export default function CameraScreen() {
               <IconButton
                 icon={flash ? 'flash' : 'flash-off'}
                 label="Đèn flash"
-                size={26}
+                size={24}
+                large
                 color={flash ? colors.accent : colors.text}
                 onPress={() => setFlash((f) => !f)}
               />
@@ -516,14 +521,14 @@ export default function CameraScreen() {
               <IconButton
                 icon="camera-reverse"
                 label="Đổi camera"
-                size={28}
+                size={26}
+                large
                 onPress={() => setFacing((f) => (f === 'back' ? 'front' : 'back'))}
               />
             </>
           )}
         </View>
 
-        {!photoUri && <Text style={styles.hint}>Vuốt xuống để đóng</Text>}
       </View>
       <LocationPickerSheet
         visible={locSheetOpen}
@@ -576,7 +581,6 @@ const styles = StyleSheet.create({
   zoomTrack: { width: 80, height: 4, borderRadius: 2, backgroundColor: 'rgba(255,255,255,0.3)', overflow: 'hidden' },
   zoomFill: { height: 4, backgroundColor: colors.onPhoto },
   zoomText: { color: colors.onPhoto, fontWeight: '700', fontSize: 12 },
-  zoomHint: { color: 'rgba(255,255,255,0.85)', fontSize: 12, fontWeight: '600', textShadowColor: 'rgba(0,0,0,0.5)', textShadowRadius: 4 },
   viewfinder: {
     borderRadius: radius.viewfinder,
     overflow: 'hidden',
@@ -637,13 +641,6 @@ const styles = StyleSheet.create({
     borderRadius: radius.pill,
   },
   doneText: { color: colors.onAccent, fontWeight: '800', fontSize: 16 },
-  hint: { color: colors.textMuted, fontSize: 12, textAlign: 'center', paddingBottom: 6 },
-  bottomRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 16,
-  },
   ratingRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -657,21 +654,6 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
   },
   ratingLabel: { color: colors.text, fontWeight: '600', fontSize: 14 },
-  badge: {
-    position: 'absolute',
-    top: -2,
-    right: -2,
-    minWidth: 20,
-    height: 20,
-    borderRadius: 10,
-    paddingHorizontal: 4,
-    backgroundColor: colors.danger,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 2,
-    borderColor: colors.bg,
-  },
-  badgeText: { color: '#fff', fontSize: 10, fontWeight: '800' },
   gpsHint: { color: colors.textMuted, fontSize: 12, marginHorizontal: 16 },
   gpsHintWarn: { color: colors.accent },
   controls: {
@@ -700,15 +682,8 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   pressed: { transform: [{ scale: 0.92 }] },
-  historyHint: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    paddingVertical: 10,
-  },
-  historyHintText: { color: colors.text, fontWeight: '700', fontSize: 15 },
   permission: { alignItems: 'center', justifyContent: 'center', padding: 32, gap: 12 },
+  permissionClose: { position: 'absolute', left: 16 },
   permissionTitle: { color: colors.text, fontSize: 22, fontWeight: '800', textAlign: 'center' },
   permissionText: { color: colors.textMuted, fontSize: 15, textAlign: 'center' },
   primaryBtn: {

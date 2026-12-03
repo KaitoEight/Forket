@@ -1,4 +1,5 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
+import * as Clipboard from 'expo-clipboard';
 import { Image } from 'expo-image';
 import * as ImagePicker from 'expo-image-picker';
 import { router, useLocalSearchParams } from 'expo-router';
@@ -13,12 +14,11 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
-  Text,
-  TextInput,
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { Text, TextInput } from '@/components/AppText';
 import { Avatar } from '@/components/Avatar';
 import { GroupAvatar } from '@/components/GroupAvatar';
 import { BillItemSheet } from '@/components/chat/BillItemSheet';
@@ -30,7 +30,9 @@ import { WheelMessageCard } from '@/components/chat/WheelMessageCard';
 import { WheelSheet } from '@/components/chat/WheelSheet';
 import { IconButton } from '@/components/IconButton';
 import { PhotoViewer } from '@/components/PhotoViewer';
+import { EmptyArt } from '@/components/EmptyArt';
 import { colors, radius, statusBarStyle } from '@/constants/theme';
+import { useKeyboardVisible } from '@/hooks/useKeyboardVisible';
 import { useAuth } from '@/lib/auth';
 import { normalizeName } from '@/services/placeService';
 import {
@@ -60,9 +62,11 @@ import {
   type Message,
   type Vote,
 } from '@/services/chatService';
-import { appAlert } from '@/lib/appAlert';
+import { appAlert, type AppAlertButton } from '@/lib/appAlert';
 import { goBack } from '@/lib/navigation';
+import { askOpenSettings } from '@/lib/permissions';
 import { cancelInviteReminder, scheduleInviteReminder } from '@/lib/push';
+import { askReport } from '@/lib/report';
 import {
   WHEEL_MODES,
   createWheel,
@@ -113,10 +117,27 @@ function isBigEmoji(text: string | null | undefined) {
 }
 
 function clock(iso: string) {
+  return new Date(iso).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
+}
+
+const WEEKDAYS = ['Chủ nhật', 'Thứ Hai', 'Thứ Ba', 'Thứ Tư', 'Thứ Năm', 'Thứ Sáu', 'Thứ Bảy'];
+
+/** Nhãn ngày cho dòng phân cách: Hôm nay / Hôm qua / Thứ Hai, 23/11 */
+function dayLabel(iso: string) {
   const d = new Date(iso);
-  const sameDay = d.toDateString() === new Date().toDateString();
-  const time = d.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
-  return sameDay ? time : `${d.toLocaleDateString('vi-VN', { day: '2-digit', month: '2-digit' })} ${time}`;
+  const today = new Date();
+  const yesterday = new Date(today.getTime() - 86400000);
+  if (d.toDateString() === today.toDateString()) return 'Hôm nay';
+  if (d.toDateString() === yesterday.toDateString()) return 'Hôm qua';
+  const date = d.toLocaleDateString('vi-VN', { day: '2-digit', month: '2-digit' });
+  return `${WEEKDAYS[d.getDay()]}, ${date}`;
+}
+
+/** 2 tin cùng người gửi, cách nhau dưới 5 phút → gộp thành 1 cụm (bớt giờ, sát nhau hơn) */
+const GROUP_GAP_MS = 5 * 60 * 1000;
+function sameGroup(a: Message | undefined, b: Message | undefined) {
+  if (!a || !b || a.sender_id !== b.sender_id) return false;
+  return Math.abs(new Date(a.created_at).getTime() - new Date(b.created_at).getTime()) < GROUP_GAP_MS;
 }
 
 type Person = ConversationInfo['members'][number]['profile'];
@@ -124,6 +145,8 @@ type Person = ConversationInfo['members'][number]['profile'];
 export default function ChatScreen() {
   const { id: conversationId } = useLocalSearchParams<{ id: string }>();
   const insets = useSafeAreaInsets();
+  // Bàn phím đang mở thì đã che vùng thanh home → bỏ khoảng đệm dưới để ô nhập nằm sát bàn phím
+  const keyboard = useKeyboardVisible();
   const { session } = useAuth();
   const meId = session?.user.id;
 
@@ -338,7 +361,7 @@ export default function ChatScreen() {
       if (source === 'camera') {
         const perm = await ImagePicker.requestCameraPermissionsAsync();
         if (!perm.granted) {
-          appAlert('Cần quyền camera', 'Cho phép Forket dùng camera trong Cài đặt để chụp ảnh gửi bạn bè.');
+          if (!perm.canAskAgain) askOpenSettings('Cần quyền camera');
           return;
         }
       }
@@ -473,6 +496,26 @@ export default function ChatScreen() {
     );
   };
 
+  /** Giữ lâu 1 tin nhắn: sao chép chữ, báo cáo tin của người khác */
+  const openMessageMenu = (m: Message, mine: boolean) => {
+    const options: AppAlertButton[] = [];
+    const body = m.body?.trim();
+    if (body) {
+      options.push({ text: 'Sao chép', icon: 'copy-outline', onPress: () => void Clipboard.setStringAsync(body) });
+    }
+    if (!mine) {
+      options.push({
+        text: 'Báo cáo tin nhắn',
+        icon: 'flag-outline',
+        onPress: () =>
+          askReport({ userId: m.sender_id, details: [body, m.image_url].filter(Boolean).join('\n') }, 'tin nhắn này'),
+      });
+    }
+    if (options.length === 0) return;
+    Keyboard.dismiss();
+    appAlert('Tin nhắn', undefined, [...options, { text: 'Đóng', style: 'cancel' }]);
+  };
+
   const openAddMenu = () => {
     Keyboard.dismiss();
     setEmojiOpen(false);
@@ -550,11 +593,11 @@ export default function ChatScreen() {
             setEmojiOpen(false);
           }}
         >
-          <Text style={styles.emptyEmoji}>🍜</Text>
+          <EmptyArt icon="restaurant-outline" tone="caramel" />
           <Text style={styles.emptyText}>
             {info?.is_group
-              ? 'Nhóm mới tạo! Gửi một quán để rủ cả nhóm đi ăn nhé.'
-              : `Rủ ${title || 'bạn ấy'} đi ăn gì đó đi! Gửi lời chào, ảnh món ngon hoặc một quán nhé.`}
+              ? 'Chưa có tin nhắn'
+              : `Rủ ${title || 'bạn ấy'} đi ăn nhé`}
           </Text>
         </Pressable>
       ) : (
@@ -577,11 +620,21 @@ export default function ChatScreen() {
           }
           renderItem={({ item, index }) => {
             const mine = item.sender_id === meId;
-            // Danh sách đảo ngược: tin gửi trước đó nằm ở index + 1
+            // Danh sách đảo ngược: tin gửi trước đó nằm ở index + 1, tin gửi sau ở index - 1
             const older = messages[index + 1];
-            const showSender = !!info?.is_group && !mine && older?.sender_id !== item.sender_id;
+            const newer = messages[index - 1];
+            const newDay = !older || new Date(older.created_at).toDateString() !== new Date(item.created_at).toDateString();
+            const groupedWithOlder = !newDay && sameGroup(older, item);
+            const showSender = !!info?.is_group && !mine && !groupedWithOlder;
             return (
+              <View style={groupedWithOlder ? styles.itemTight : styles.item}>
+                {newDay && (
+                  <View style={styles.daySep}>
+                    <Text style={styles.daySepText}>{dayLabel(item.created_at)}</Text>
+                  </View>
+                )}
               <Bubble
+                showTime={!sameGroup(item, newer)}
                 message={item}
                 mine={mine}
                 meId={meId}
@@ -599,7 +652,9 @@ export default function ChatScreen() {
                 onBillEdit={(bi) => setBillSheet({ messageId: item.id, item: bi })}
                 onBillTogglePaid={toggleBillPaid}
                 onBillRename={() => startRenameBill(item)}
+                onLongPress={() => openMessageMenu(item, mine)}
               />
+              </View>
             );
           }}
         />
@@ -630,7 +685,7 @@ export default function ChatScreen() {
       )}
 
       {!removed && (
-        <View style={[styles.inputBar, { paddingBottom: emojiOpen ? 8 : insets.bottom + 8 }]}>
+        <View style={[styles.inputBar, { paddingBottom: emojiOpen || keyboard.visible ? 8 : insets.bottom + 8 }]}>
           <Pressable
             accessibilityLabel="Gửi ảnh từ thư viện"
             hitSlop={6}
@@ -746,7 +801,7 @@ export default function ChatScreen() {
               style={styles.billInput}
               value={billTitle}
               onChangeText={setBillTitle}
-              placeholder="Tên bảng (vd: Lẩu tối thứ 6) — bỏ trống = “Tính tiền”"
+              placeholder="Tên bảng (vd: Lẩu tối thứ 6)"
               placeholderTextColor={colors.textMuted}
               maxLength={60}
               autoFocus
@@ -856,6 +911,7 @@ function renderWithMentions(body: string, names: string[], mine: boolean) {
 }
 
 function Bubble({
+  showTime,
   message,
   mine,
   meId,
@@ -873,7 +929,10 @@ function Bubble({
   onBillEdit,
   onBillTogglePaid,
   onBillRename,
+  onLongPress,
 }: {
+  /** Chỉ hiện giờ ở tin cuối của mỗi cụm */
+  showTime: boolean;
   message: Message;
   mine: boolean;
   meId: string | undefined;
@@ -892,6 +951,8 @@ function Bubble({
   onBillEdit: (item: BillItem) => void;
   onBillTogglePaid: (item: BillItem) => void;
   onBillRename: () => void;
+  /** Giữ lâu tin chữ / ảnh → menu sao chép, báo cáo */
+  onLongPress: () => void;
 }) {
   const replyPhoto = message.post?.thumb_url ?? message.post?.image_url;
   const isBill = message.kind === 'bill';
@@ -959,24 +1020,29 @@ function Bubble({
       ) : (
         <>
           {message.image_url && (
-            <Pressable onPress={() => onOpenImage(message.image_url!)}>
+            <Pressable onPress={() => onOpenImage(message.image_url!)} onLongPress={onLongPress}>
               <Image source={{ uri: message.image_url }} style={styles.photoMsg} contentFit="cover" transition={150} />
             </Pressable>
           )}
 
           {bigEmoji ? (
-            <Text style={styles.bigEmoji}>{message.body}</Text>
+            <Text style={styles.bigEmoji} onLongPress={onLongPress}>
+              {message.body}
+            </Text>
           ) : message.body ? (
-            <View style={[styles.bubble, mine ? styles.bubbleMine : styles.bubbleTheirs]}>
+            <Pressable
+              style={[styles.bubble, mine ? styles.bubbleMine : styles.bubbleTheirs]}
+              onLongPress={onLongPress}
+            >
               <Text style={[styles.bubbleText, mine && styles.bubbleTextMine]}>
                 {renderWithMentions(message.body, mentionNames, mine)}
               </Text>
-            </View>
+            </Pressable>
           ) : null}
         </>
       )}
 
-      <Text style={styles.time}>{clock(message.created_at)}</Text>
+      {showTime && <Text style={styles.time}>{clock(message.created_at)}</Text>}
     </View>
   );
 }
@@ -1056,9 +1122,21 @@ const styles = StyleSheet.create({
   senderName: { color: colors.textMuted, fontSize: 12, fontWeight: '700' },
   headerName: { color: colors.text, fontWeight: '800', fontSize: 16 },
   headerSub: { color: colors.textMuted, fontSize: 12 },
-  list: { padding: 16, gap: 10, flexGrow: 1 },
+  list: { paddingHorizontal: 16, paddingVertical: 12, flexGrow: 1 },
+  item: { marginTop: 14 },
+  itemTight: { marginTop: 3 },
+  daySep: { alignSelf: 'center', marginTop: 6, marginBottom: 12 },
+  daySepText: {
+    color: colors.textMuted,
+    fontSize: 12,
+    fontWeight: '600',
+    backgroundColor: colors.surfaceHigh,
+    paddingHorizontal: 12,
+    paddingVertical: 4,
+    borderRadius: 999,
+    overflow: 'hidden',
+  },
   emptyWrap: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 32, gap: 10 },
-  emptyEmoji: { fontSize: 52 },
   emptyText: { color: colors.textMuted, textAlign: 'center', fontSize: 15, lineHeight: 22 },
   bubbleWrap: { maxWidth: '80%', gap: 4 },
   left: { alignSelf: 'flex-start', alignItems: 'flex-start' },
@@ -1081,7 +1159,7 @@ const styles = StyleSheet.create({
   bubbleText: { color: colors.text, fontSize: 15, lineHeight: 21 },
   bubbleTextMine: { color: colors.onAccent },
   bigEmoji: { fontSize: 44, lineHeight: 54 },
-  time: { color: colors.textMuted, fontSize: 11 },
+  time: { color: colors.textMuted, fontSize: 12, marginHorizontal: 4 },
   inputBar: {
     flexDirection: 'row',
     alignItems: 'flex-end',

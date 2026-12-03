@@ -1,6 +1,8 @@
 import * as Location from 'expo-location';
 
 import { requireUserId } from '../lib/auth';
+import { cleanText } from '../lib/profanity';
+import { setupError } from '../lib/setupError';
 import { supabase } from '../lib/supabase';
 
 export type CurrentLocation = {
@@ -38,11 +40,16 @@ export type Bounds = { minLat: number; minLng: number; maxLat: number; maxLng: n
 
 // ---------- Vị trí ----------
 
-async function ensurePermission() {
-  const { status } = await Location.requestForegroundPermissionsAsync();
-  if (status !== 'granted') {
-    throw new Error('Cần cấp quyền truy cập vị trí để ghim quán ăn!');
+/** Chưa có quyền vị trí. `blocked` = máy không hỏi lại nữa, phải bật trong Cài đặt */
+export class LocationPermissionError extends Error {
+  constructor(readonly blocked: boolean) {
+    super('Cần cấp quyền truy cập vị trí để ghim quán ăn!');
   }
+}
+
+async function ensurePermission() {
+  const { status, canAskAgain } = await Location.requestForegroundPermissionsAsync();
+  if (status !== 'granted') throw new LocationPermissionError(!canAskAgain);
 }
 
 /** Vị trí nhanh (dùng vị trí gần nhất nếu còn mới) — để căn giữa bản đồ */
@@ -153,8 +160,8 @@ export async function contributeNewPlace(
   const userId = await requireUserId();
   // Cú pháp WKT của PostGIS: POINT(kinh_độ vĩ_độ)
   const row: Record<string, unknown> = {
-    name: name.trim(),
-    address,
+    name: cleanText(name).trim(),
+    address: address ? cleanText(address) : address,
     lat,
     lng,
     location: `POINT(${lng} ${lat})`,
@@ -168,7 +175,7 @@ export async function contributeNewPlace(
     ({ data, error } = await supabase.from('places').insert(row).select('id, name, address').single());
   }
 
-  if (error) throw error;
+  if (error) throw placesError(error);
   return data as { id: string; name: string; address: string | null };
 }
 
@@ -226,7 +233,12 @@ const NEEDS_PLACES_SQL =
   'Server chưa bật tính năng này: hãy chạy file SQL 20261112010000_places_tags_search.sql trong Supabase.';
 
 function placesError(e: { code?: string; message?: string }) {
-  return e.code === 'PGRST202' ? new Error(NEEDS_PLACES_SQL) : (e as Error);
+  if (e.code === 'PGRST202') return setupError(NEEDS_PLACES_SQL);
+  // Ràng buộc loại quán cũ còn trên server → chặn các loại mới (Karaoke, Quán net…)
+  if (e.message?.includes('places_tags_check')) {
+    return setupError('Server chưa cập nhật loại quán: chạy file SQL 20261127000000_fix_places_tags_check.sql.');
+  }
+  return e as Error;
 }
 
 /** Tìm quán theo tên trên toàn bộ dữ liệu (không dấu), gần mình trước */
@@ -260,8 +272,8 @@ export async function fetchPlacePermissions(placeId: string): Promise<PlacePermi
 export async function updatePlace(placeId: string, input: { name: string; address: string | null; tags: string[] }) {
   const { error } = await supabase.rpc('update_place', {
     pid: placeId,
-    new_name: input.name,
-    new_address: input.address,
+    new_name: cleanText(input.name),
+    new_address: input.address ? cleanText(input.address) : input.address,
     new_tags: input.tags,
   });
   if (error) throw placesError(error);
@@ -297,7 +309,7 @@ export async function setPlaceInfo(placeId: string, info: PlaceInfo) {
   });
   if (error) {
     if (error.code === 'PGRST202') {
-      throw new Error('Server chưa bật giờ mở cửa: hãy chạy file SQL 20261114020000_comments_dishes_hours.sql trong Supabase.');
+      throw setupError('Server chưa bật giờ mở cửa: hãy chạy file SQL 20261114020000_comments_dishes_hours.sql trong Supabase.');
     }
     throw placesError(error);
   }

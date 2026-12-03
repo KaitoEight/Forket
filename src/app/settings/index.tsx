@@ -1,9 +1,10 @@
 import { router } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useState } from 'react';
-import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { Text } from '@/components/AppText';
 import { Avatar } from '@/components/Avatar';
 import { ScreenHeader, SettingsRow, SettingsSection } from '@/components/SettingsUI';
 import { colors, statusBarStyle } from '@/constants/theme';
@@ -123,10 +124,17 @@ export default function SettingsScreen() {
         </SettingsSection>
 
         <SettingsSection title="Khác">
+          <SettingsRow icon="sparkles-outline" label="Giới thiệu Forket" onPress={() => router.push('/intro')} />
+          <SettingsRow icon="help-circle-outline" label="Hỗ trợ" onPress={() => router.push('/support')} />
           <SettingsRow
-            icon="sparkles-outline"
-            label="Giới thiệu Forket"
-            onPress={() => router.push('/intro')}
+            icon="document-text-outline"
+            label="Điều khoản sử dụng"
+            onPress={() => router.push('/legal/terms')}
+          />
+          <SettingsRow
+            icon="shield-checkmark-outline"
+            label="Chính sách quyền riêng tư"
+            onPress={() => router.push('/legal/privacy')}
             last
           />
         </SettingsSection>

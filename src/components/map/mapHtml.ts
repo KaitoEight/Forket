@@ -21,10 +21,18 @@ export function buildMapHtml(center: LatLng, zoom: number) {
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
 <link rel="stylesheet" href="${MAPLIBRE}/maplibre-gl.css" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@600;700;800&display=swap" />
 <style>
   html, body, #map { margin: 0; height: 100%; width: 100%; background: #f2efe9; }
+  /* iOS: giữ lâu ảnh quán không bật menu Lưu ảnh / chọn chữ, chạm không loé ô xám */
+  html, body {
+    -webkit-user-select: none; user-select: none;
+    -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent;
+  }
+  img { -webkit-user-drag: none; -webkit-touch-callout: none; }
   .maplibregl-ctrl-attrib { font-size: 9px; }
-  .fm { position: relative; width: 60px; height: 60px; cursor: pointer; font-family: -apple-system, Roboto, sans-serif; }
+  .fm { position: relative; width: 60px; height: 60px; cursor: pointer; font-family: 'Be Vietnam Pro', -apple-system, Roboto, sans-serif; }
   .fm.sel { width: 76px; height: 76px; }
   .fm-bubble {
     position: absolute; inset: 4px; border-radius: 16px; overflow: hidden;
