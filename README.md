@@ -52,7 +52,10 @@ Dự án làm cho vui, viết bằng **Expo (React Native)** và dùng **Supabas
     - Bản web không có chỉnh ảnh.
   - Ảnh HD 2048px (Free: 1080px).
   - Giới hạn bạn bè và quyền đăng video được kiểm tra trên server. Người dùng không tự bật Premium được.
-  - **Chưa có thanh toán**: bật Premium bằng tay (xem phần phát hành). Nối RevenueCat khi có tài khoản Apple / Google Play.
+  - Giá: 29.000đ / tháng, 249.000đ / năm.
+    - iOS / Android: mua trong app (App Store / Google Play) qua RevenueCat, tự gia hạn, có nút Khôi phục.
+    - Web: chuyển khoản VietQR qua PayOS, mỗi lần trả cộng thêm 30 hoặc 365 ngày.
+    - Cách cài đặt: xem mục **Thanh toán Premium** bên dưới. Chưa cài thì màn Premium hiện "Sắp mở bán" và vẫn bật Premium bằng tay được.
 - **Chế độ tối** theo giao diện của máy (đọc lúc mở app; web luôn dùng nền sáng).
 - **Màn chào**: người mới xem 3 slide giới thiệu; người vừa đăng xuất thấy màn "Chào lại" chỉ cần nhập mật khẩu.
 
@@ -174,7 +177,44 @@ npm run deploy:web
 
 1. Môi trường `production` trên EAS phải có `EXPO_PUBLIC_SUPABASE_URL` và `EXPO_PUBLIC_SUPABASE_ANON_KEY`, giống `preview`. Thiếu 2 biến này thì app thoát ngay khi mở.
 2. Email hỗ trợ (`SUPPORT_EMAIL`) và địa chỉ bản web (`WEB_URL`) nằm trong [`src/constants/app.ts`](src/constants/app.ts). Đổi email thì chạy lại `npm run deploy:web` để trang web cập nhật theo.
-3. `PREMIUM_UPSELL` trong cùng file: khi `true`, người dùng Free thấy ổ khoá trên bộ lọc / video và màn Premium với nút "Sắp mở bán". **Chưa nối thanh toán mà nộp store thì đặt `false`**: Apple từ chối app có nút mua không bấm được. Người đã được bật Premium vẫn dùng bình thường.
+3. `PREMIUM_UPSELL` trong cùng file: khi `true`, người dùng Free thấy ổ khoá trên bộ lọc / video và màn Premium. Chưa có key RevenueCat thì nút mua là "Sắp mở bán": **nộp store lúc đó thì đặt `false`** (Apple từ chối app có nút mua không bấm được). Người đã được bật Premium vẫn dùng bình thường.
+
+### Thanh toán Premium
+
+Chạy `20261206000000_payments.sql` (bảng đơn chuyển khoản, hàm cộng ngày Premium). Edge Functions nằm trong [`supabase/functions`](supabase/functions), deploy bằng [Supabase CLI](https://supabase.com/docs/guides/cli):
+
+```bash
+npx supabase login
+npx supabase link --project-ref <project-ref>
+npx supabase functions deploy payos-create
+npx supabase functions deploy payos-webhook --no-verify-jwt
+npx supabase functions deploy revenuecat-webhook --no-verify-jwt
+```
+
+**Web: PayOS (VietQR)**
+
+1. Đăng ký [my.payos.vn](https://my.payos.vn), tạo kênh thanh toán gắn tài khoản ngân hàng, lấy Client ID, API Key, Checksum Key.
+2. Đặt secrets:
+   ```bash
+   npx supabase secrets set PAYOS_CLIENT_ID=... PAYOS_API_KEY=... PAYOS_CHECKSUM_KEY=...
+   ```
+3. Trong kênh thanh toán, đặt Webhook URL: `https://<project-ref>.supabase.co/functions/v1/payos-webhook`. PayOS gửi một giao dịch thử, function trả 200 là được.
+
+**iOS / Android: RevenueCat**
+
+1. App Store Connect và Google Play Console: tạo 2 gói thuê bao tự gia hạn (1 tháng 29.000đ, 1 năm 249.000đ) trong cùng một nhóm.
+2. [RevenueCat](https://app.revenuecat.com): tạo project, thêm app iOS và Android, nhập 2 sản phẩm.
+   - Entitlement id `premium`, gắn cả 2 sản phẩm.
+   - Offering mặc định (current): package **Monthly** và **Annual**.
+3. Integrations → Webhooks: URL `https://<project-ref>.supabase.co/functions/v1/revenuecat-webhook`, Authorization header là một chuỗi bí mật tự đặt, rồi:
+   ```bash
+   npx supabase secrets set REVENUECAT_WEBHOOK_AUTH=<chuỗi đó>
+   ```
+4. Thêm 2 public API key của RevenueCat vào `.env` và môi trường EAS (`preview`, `production`):
+   `EXPO_PUBLIC_REVENUECAT_IOS_KEY`, `EXPO_PUBLIC_REVENUECAT_ANDROID_KEY`.
+5. Build bản mới (`eas build`). Expo Go chỉ chạy chế độ giả lập, không mua thật được. Mua thử bằng tài khoản Sandbox (iOS) hoặc License tester (Google Play).
+
+App gọi `Purchases.logIn(<id người dùng>)` trước khi mua, webhook dựa vào id này để cập nhật `premium_until`. Mua trên store không rút ngắn hạn đã trả bằng chuyển khoản. Hoàn tiền thì Premium tắt ngay.
 
 ### App Store Connect
 
@@ -187,6 +227,7 @@ npm run deploy:web
   - User ID.
   - Dữ liệu lỗi.
   - Tương tác sản phẩm (ngày mở app).
+  - Lịch sử mua hàng (gói Premium).
 - **Age Rating**: trả lời *có* nội dung do người dùng tạo và *có* nhắn tin.
 - **App Review → Sign-in information**:
   - Chuẩn bị 2 tài khoản demo đã kết bạn với nhau, mỗi tài khoản có vài ảnh check-in. Nếu không, người duyệt sẽ chỉ thấy bảng tin trống.

@@ -12,6 +12,8 @@ export const WEB_URL = 'https://forket.expo.app';
 
 /**
  * Hiện lời mời mua Premium (ổ khoá trên bộ lọc / video, nút "Xem Premium").
- * Chưa nối thanh toán mà nộp store thì đặt false: Apple từ chối app có nút mua không bấm được.
+ * Thanh toán: app dùng RevenueCat (cần EXPO_PUBLIC_REVENUECAT_IOS_KEY / _ANDROID_KEY), web dùng PayOS.
+ * Thiếu key RevenueCat thì màn Premium hiện "Sắp mở bán": nộp store lúc đó thì đặt false
+ * (Apple từ chối app có nút mua không bấm được).
  */
 export const PREMIUM_UPSELL = true;
