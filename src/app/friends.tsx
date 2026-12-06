@@ -23,12 +23,15 @@ import {
   type Relation,
 } from '@/services/friendService';
 import { appAlert } from '@/lib/appAlert';
+import { handlePremiumError, openPremium, usePremium } from '@/lib/premium';
+import { PREMIUM_UPSELL } from '@/constants/app';
 import { parseFriendCode } from '@/services/profileService';
 import { goBack } from '@/lib/navigation';
 
 export default function FriendsScreen() {
   const insets = useSafeAreaInsets();
   const { profile, session } = useAuth();
+  const { premium, friendLimit } = usePremium();
   const userId = session?.user.id;
 
   const [entries, setEntries] = useState<FriendEntry[]>([]);
@@ -101,7 +104,7 @@ export default function FriendsScreen() {
       await action();
       await reload();
     } catch (e: any) {
-      appAlert('Không thực hiện được', e?.message ?? String(e));
+      if (!handlePremiumError(e)) appAlert('Không thực hiện được', e?.message ?? String(e));
     } finally {
       setBusyId(null);
     }
@@ -214,9 +217,16 @@ export default function FriendsScreen() {
               <Text style={styles.meName}>{profile.display_name}</Text>
               <Text style={styles.meUser}>@{profile.username}</Text>
             </View>
-            <View style={styles.countPill}>
-              <Text style={styles.countText}>{friends.length} bạn</Text>
-            </View>
+            <Pressable
+              style={styles.countPill}
+              onPress={premium || !PREMIUM_UPSELL ? undefined : openPremium}
+              disabled={premium || !PREMIUM_UPSELL}
+              accessibilityLabel={`${friends.length} trên ${friendLimit} bạn`}
+            >
+              <Text style={styles.countText}>
+                {friends.length}/{friendLimit} bạn
+              </Text>
+            </Pressable>
           </View>
         )}
 

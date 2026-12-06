@@ -12,6 +12,7 @@ import { ScreenHeader } from '@/components/SettingsUI';
 import { colors, radius, statusBarStyle } from '@/constants/theme';
 import { useAuth } from '@/lib/auth';
 import { appAlert } from '@/lib/appAlert';
+import { handlePremiumError } from '@/lib/premium';
 import { acceptFriendRequest, removeFriendship } from '@/services/friendService';
 import {
   describeNotification,
@@ -87,7 +88,7 @@ export default function NotificationsScreen() {
       else await removeFriendship(friendshipId);
       await load();
     } catch (e: any) {
-      appAlert('Không thực hiện được', e?.message ?? String(e));
+      if (!handlePremiumError(e)) appAlert('Không thực hiện được', e?.message ?? String(e));
     } finally {
       setBusyId(null);
     }

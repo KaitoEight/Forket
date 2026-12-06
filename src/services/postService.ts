@@ -1,5 +1,6 @@
 import { File } from 'expo-file-system';
 import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
+import { createVideoPlayer } from 'expo-video';
 import { Platform } from 'react-native';
 
 import { requireUserId } from '../lib/auth';
@@ -9,7 +10,10 @@ import { supabase } from '../lib/supabase';
 
 export type Post = {
   id: string;
+  /** Video: đây là ảnh bìa (khung hình đầu) */
   image_url: string;
+  /** Bài video (Premium) */
+  video_url?: string | null;
   caption: string | null;
   created_at: string;
   /** Món ăn + giá (VND) ghi lúc check-in */
@@ -21,15 +25,19 @@ export type Post = {
 };
 
 const POST_FIELDS =
-  'id, image_url, caption, created_at, dish, price, place:places(id, name, address), author:profiles(id, username, display_name, avatar_url), reactions(emoji, user_id, user:profiles(display_name, username))';
+  'id, image_url, video_url, caption, created_at, dish, price, place:places(id, name, address), author:profiles(id, username, display_name, avatar_url), reactions(emoji, user_id, user:profiles(display_name, username))';
 
 const BUCKET = 'photos';
+const VIDEO_BUCKET = 'videos';
 const OUTPUT_SIZE = 1080;
+/** Ảnh HD cho Premium */
+const HD_SIZE = 2048;
 const THUMB_SIZE = 240;
 
-// Cắt ảnh vuông ở giữa + thu nhỏ còn 1080px để upload nhanh
-export async function squarePhoto(uri: string, width: number, height: number) {
+// Cắt ảnh vuông ở giữa + thu nhỏ còn 1080px để upload nhanh (Premium: 2048px, nén nhẹ hơn)
+export async function squarePhoto(uri: string, width: number, height: number, hd = false) {
   const size = Math.min(width, height);
+  const output = Math.min(size, hd ? HD_SIZE : OUTPUT_SIZE);
   const context = ImageManipulator.manipulate(uri)
     .crop({
       originX: Math.round((width - size) / 2),
@@ -37,10 +45,31 @@ export async function squarePhoto(uri: string, width: number, height: number) {
       width: size,
       height: size,
     })
-    .resize({ width: OUTPUT_SIZE, height: OUTPUT_SIZE });
+    .resize({ width: output, height: output });
   const image = await context.renderAsync();
-  const result = await image.saveAsync({ compress: 0.75, format: SaveFormat.JPEG });
+  const result = await image.saveAsync({ compress: hd ? 0.9 : 0.75, format: SaveFormat.JPEG });
   return result.uri;
+}
+
+/** Ảnh bìa vuông của video (khung hình đầu) */
+export async function videoPoster(videoUri: string) {
+  const player = createVideoPlayer(videoUri);
+  try {
+    const [frame] = await player.generateThumbnailsAsync(0.1, { maxWidth: 1080, maxHeight: 1080 });
+    if (!frame) throw new Error('Không lấy được ảnh bìa video.');
+    const size = Math.min(frame.width, frame.height);
+    const image = await ImageManipulator.manipulate(frame)
+      .crop({
+        originX: Math.round((frame.width - size) / 2),
+        originY: Math.round((frame.height - size) / 2),
+        width: size,
+        height: size,
+      })
+      .renderAsync();
+    return (await image.saveAsync({ compress: 0.8, format: SaveFormat.JPEG })).uri;
+  } finally {
+    player.release();
+  }
 }
 
 // Thumbnail nhỏ dùng làm marker trên bản đồ
@@ -58,6 +87,18 @@ export async function readBytes(localUri: string) {
   return new File(localUri).arrayBuffer();
 }
 
+async function uploadVideo(localUri: string, userId: string) {
+  const body = await readBytes(localUri);
+  if (body.byteLength < 1024) throw new Error('Đọc video thất bại. Hãy thử quay lại.');
+  const mov = /\.mov$/i.test(localUri);
+  const path = `${userId}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${mov ? 'mov' : 'mp4'}`;
+  const { error } = await supabase.storage
+    .from(VIDEO_BUCKET)
+    .upload(path, body, { contentType: mov ? 'video/quicktime' : 'video/mp4' });
+  if (error) throw error;
+  return supabase.storage.from(VIDEO_BUCKET).getPublicUrl(path).data.publicUrl;
+}
+
 async function uploadPhoto(localUri: string, path: string) {
   const body = await readBytes(localUri);
   if (body.byteLength < 1024) {
@@ -73,7 +114,10 @@ async function uploadPhoto(localUri: string, path: string) {
 }
 
 export async function createPost(input: {
+  /** Ảnh (bài video: ảnh bìa) */
   localUri: string;
+  /** Bài video (Premium) */
+  videoUri?: string | null;
   caption: string;
   placeId: string | null;
   lat?: number;
@@ -84,15 +128,17 @@ export async function createPost(input: {
 }) {
   const userId = await requireUserId();
   const name = `${userId}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.jpg`;
-  const [imageUrl, thumbUrl] = await Promise.all([
+  const [imageUrl, thumbUrl, videoUrl] = await Promise.all([
     uploadPhoto(input.localUri, name),
     makeThumb(input.localUri).then((uri) => uploadPhoto(uri, `thumbs/${name}`)),
+    input.videoUri ? uploadVideo(input.videoUri, userId) : Promise.resolve(null),
   ]);
 
   const row = {
     created_by: userId,
     image_url: imageUrl,
     thumb_url: thumbUrl,
+    ...(videoUrl ? { video_url: videoUrl } : {}),
     caption: cleanText(input.caption).trim() || null,
     place_id: input.placeId,
     lat: input.lat,
@@ -117,6 +163,8 @@ export async function createPost(input: {
 const POST_FIELDS_NO_REACTIONS = POST_FIELDS.replace(/, reactions\(.*\)$/, '');
 // Dùng khi chưa chạy migration món + giá (chưa có cột dish, price)
 const withoutDish = (fields: string) => fields.replace(' dish, price,', '');
+// Dùng khi chưa chạy migration Premium (chưa có cột video_url)
+const withoutVideo = (fields: string) => fields.replace(' video_url,', '');
 
 function normalize(row: any): Post {
   return { ...row, reactions: row.reactions ?? [] } as Post;
@@ -127,8 +175,9 @@ async function selectPosts<T>(
   build: (fields: string) => PromiseLike<{ data: T; error: { code?: string } | null }>
 ) {
   let res = await build(POST_FIELDS);
-  if (res.error?.code === '42703') res = await build(withoutDish(POST_FIELDS));
-  if (res.error?.code === 'PGRST200') res = await build(withoutDish(POST_FIELDS_NO_REACTIONS));
+  if (res.error?.code === '42703') res = await build(withoutVideo(POST_FIELDS));
+  if (res.error?.code === '42703') res = await build(withoutDish(withoutVideo(POST_FIELDS)));
+  if (res.error?.code === 'PGRST200') res = await build(withoutDish(withoutVideo(POST_FIELDS_NO_REACTIONS)));
   if (res.error) throw res.error;
   return res.data;
 }
@@ -167,14 +216,14 @@ export function subscribeToNewPosts(onPost: (post: Post) => void) {
 }
 
 /** Đường dẫn file trong bucket từ public URL (…/object/public/photos/<path>) */
-export function storagePathFromUrl(url: string) {
-  const marker = `/object/public/${BUCKET}/`;
+export function storagePathFromUrl(url: string, bucket = BUCKET) {
+  const marker = `/object/public/${bucket}/`;
   const i = url.indexOf(marker);
   return i === -1 ? null : decodeURIComponent(url.slice(i + marker.length).split('?')[0]);
 }
 
 /** Xoá ảnh của tôi: xoá bài đăng (cảm xúc tự xoá theo), rồi dọn file ảnh + thumbnail */
-export async function deletePost(post: { id: string; image_url: string }) {
+export async function deletePost(post: { id: string; image_url: string; video_url?: string | null }) {
   const { data, error } = await supabase.from('posts').delete().eq('id', post.id).select('id');
   if (error) throw error;
   if (!data || data.length === 0) throw new Error('Không xoá được: ảnh này không phải của bạn hoặc đã bị xoá.');
@@ -184,6 +233,11 @@ export async function deletePost(post: { id: string; image_url: string }) {
   if (path) {
     const { error: removeError } = await supabase.storage.from(BUCKET).remove([path, `thumbs/${path}`]);
     if (removeError) console.warn('Không xoá được file ảnh:', removeError.message);
+  }
+  const videoPath = post.video_url ? storagePathFromUrl(post.video_url, VIDEO_BUCKET) : null;
+  if (videoPath) {
+    const { error: removeError } = await supabase.storage.from(VIDEO_BUCKET).remove([videoPath]);
+    if (removeError) console.warn('Không xoá được file video:', removeError.message);
   }
 }
 

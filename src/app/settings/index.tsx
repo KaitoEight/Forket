@@ -12,11 +12,14 @@ import { signOut, useAuth } from '@/lib/auth';
 import { forgetLastAccount } from '@/lib/lastAccount';
 import { deleteMyAccount } from '@/services/profileService';
 import { appAlert } from '@/lib/appAlert';
+import { openPremium, usePremium } from '@/lib/premium';
+import { PREMIUM_UPSELL } from '@/constants/app';
 
 export default function SettingsScreen() {
   const insets = useSafeAreaInsets();
   const { profile, session } = useAuth();
   const [deleting, setDeleting] = useState(false);
+  const { premium, until } = usePremium();
 
   const confirmSignOut = () =>
     appAlert('Đăng xuất?', 'Lần sau mở app, bạn chỉ cần nhập lại mật khẩu.', [
@@ -89,6 +92,17 @@ export default function SettingsScreen() {
               </Text>
             </View>
           </View>
+        )}
+
+        {(premium || PREMIUM_UPSELL) && (
+          <SettingsSection>
+            <SettingsRow
+              icon="diamond-outline"
+              label="Forket Premium"
+              value={premium && until ? `đến ${new Date(until).toLocaleDateString('vi-VN')}` : undefined}
+              onPress={openPremium}
+            />
+          </SettingsSection>
         )}
 
         <SettingsSection title="Tài khoản">

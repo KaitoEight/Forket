@@ -2,7 +2,7 @@
   "expo": {
     "name": "Forket",
     "slug": "Forket",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "forket",
@@ -26,19 +26,30 @@
         "NSPrivacyAccessedAPITypes": [
           {
             "NSPrivacyAccessedAPIType": "NSPrivacyAccessedAPICategoryUserDefaults",
-            "NSPrivacyAccessedAPITypeReasons": ["CA92.1"]
+            "NSPrivacyAccessedAPITypeReasons": [
+              "CA92.1"
+            ]
           },
           {
             "NSPrivacyAccessedAPIType": "NSPrivacyAccessedAPICategoryFileTimestamp",
-            "NSPrivacyAccessedAPITypeReasons": ["C617.1", "0A2A.1", "3B52.1"]
+            "NSPrivacyAccessedAPITypeReasons": [
+              "C617.1",
+              "0A2A.1",
+              "3B52.1"
+            ]
           },
           {
             "NSPrivacyAccessedAPIType": "NSPrivacyAccessedAPICategorySystemBootTime",
-            "NSPrivacyAccessedAPITypeReasons": ["35F9.1"]
+            "NSPrivacyAccessedAPITypeReasons": [
+              "35F9.1"
+            ]
           },
           {
             "NSPrivacyAccessedAPIType": "NSPrivacyAccessedAPICategoryDiskSpace",
-            "NSPrivacyAccessedAPITypeReasons": ["E174.1", "85F4.1"]
+            "NSPrivacyAccessedAPITypeReasons": [
+              "E174.1",
+              "85F4.1"
+            ]
           }
         ]
       }
@@ -75,8 +86,8 @@
         "expo-camera",
         {
           "cameraPermission": "Forket cần camera để bạn chụp và chia sẻ món ăn.",
-          "microphonePermission": false,
-          "recordAudioAndroid": false
+          "microphonePermission": "Forket cần micro để ghi tiếng khi bạn quay video món ăn.",
+          "recordAudioAndroid": true
         }
       ],
       [
@@ -106,7 +117,7 @@
         {
           "photosPermission": "Forket cần truy cập thư viện ảnh để bạn gửi ảnh món ăn trong tin nhắn.",
           "cameraPermission": "Forket cần camera để bạn chụp và chia sẻ món ăn.",
-          "microphonePermission": false
+          "microphonePermission": "Forket cần micro để ghi tiếng khi bạn quay video món ăn."
         }
       ],
       "expo-sharing",
@@ -115,7 +126,8 @@
         {
           "motionPermission": "Forket dùng cảm biến chuyển động để nhận biết khi bạn lắc máy."
         }
-      ]
+      ],
+      "expo-video"
     ],
     "experiments": {
       "typedRoutes": true,

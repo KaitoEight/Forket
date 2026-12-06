@@ -9,3 +9,9 @@ export const SUPPORT_EMAIL: string | null = 'khanhbatha@gmail.com';
  * và các trang công khai: /support, /legal/terms, /legal/privacy.
  */
 export const WEB_URL = 'https://forket.expo.app';
+
+/**
+ * Hiện lời mời mua Premium (ổ khoá trên bộ lọc / video, nút "Xem Premium").
+ * Chưa nối thanh toán mà nộp store thì đặt false: Apple từ chối app có nút mua không bấm được.
+ */
+export const PREMIUM_UPSELL = true;

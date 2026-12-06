@@ -43,6 +43,16 @@ Dự án làm cho vui, viết bằng **Expo (React Native)** và dùng **Supabas
   - Lọc từ thô tục ở lời nhắn trên ảnh, tên quán, đánh giá, tên hiển thị và tên nhóm.
   - Có Điều khoản sử dụng và Chính sách quyền riêng tư (màn đăng ký, Cài đặt).
 - **Quên mật khẩu**: mã 6 số gửi qua email (cần SMTP riêng, xem phần phát hành).
+- **Forket Premium** (Cài đặt → Forket Premium):
+  - 100 bạn bè (Free: 20). Người đã có hơn 20 bạn vẫn giữ nguyên, chỉ không thêm được bạn mới.
+  - Quay video tối đa 10 giây ở camera check-in. Bảng tin tự phát video đang hiện, bấm để bật tiếng.
+  - Chỉnh ảnh sau khi chụp (Skia), kiểu Instagram:
+    - Tab **Bộ lọc**: 8 bộ lọc màu, kéo thanh để chỉnh độ mạnh.
+    - Tab **Chỉnh sửa**: Độ sáng, Tương phản, Bão hoà, Độ ấm, Phai màu, Tối viền. Bấm số trên thanh kéo để về 0.
+    - Bản web không có chỉnh ảnh.
+  - Ảnh HD 2048px (Free: 1080px).
+  - Giới hạn bạn bè và quyền đăng video được kiểm tra trên server. Người dùng không tự bật Premium được.
+  - **Chưa có thanh toán**: bật Premium bằng tay (xem phần phát hành). Nối RevenueCat khi có tài khoản Apple / Google Play.
 - **Chế độ tối** theo giao diện của máy (đọc lúc mở app; web luôn dùng nền sáng).
 - **Màn chào**: người mới xem 3 slide giới thiệu; người vừa đăng xuất thấy màn "Chào lại" chỉ cần nhập mật khẩu.
 
@@ -144,13 +154,19 @@ npm run deploy:web
 
    Yêu cầu xoá tài khoản gửi qua email (người dùng không đăng nhập được):
    - Storage → `photos`: xoá các thư mục `<user-id>`, `thumbs/<user-id>`, `avatars/<user-id>`, `chat/<user-id>`.
+   - Storage → `videos`: xoá thư mục `<user-id>`.
    - Authentication → Users → *Delete user*. Hồ sơ, ảnh, tin nhắn, bạn bè trong database tự xoá theo.
 3. Để chức năng **Quên mật khẩu** gửi được mã:
    - Authentication → Emails → SMTP Settings: dùng SMTP riêng (Resend, Brevo… đều có gói miễn phí). SMTP mặc định của Supabase chỉ gửi tới email của thành viên trong team.
    - Authentication → Emails → Templates → *Reset Password*: thêm `{{ .Token }}` vào nội dung email. App dùng mã 6 số, không dùng link.
-4. Authentication → URL Configuration → **Site URL**: đổi thành `https://forket.expo.app`. Mặc định là `localhost`, link trong email (nếu có) sẽ hỏng.
-5. Lưu ý gói miễn phí:
-   - Chỉ có 1 GB lưu ảnh. Xem dung lượng ở mục 6 của `metrics.sql`.
+4. Chạy `20261205000000_premium.sql` (giới hạn bạn bè, video, cờ Premium). Bật Premium cho một người (vd: người dùng thử):
+   ```sql
+   update public.profiles set premium_until = now() + interval '30 days' where username = '<username>';
+   ```
+   Tắt: `set premium_until = null`. Người đó mở lại app (hoặc đăng nhập lại) để nhận Premium.
+5. Authentication → URL Configuration → **Site URL**: đổi thành `https://forket.expo.app`. Mặc định là `localhost`, link trong email (nếu có) sẽ hỏng.
+6. Lưu ý gói miễn phí:
+   - Chỉ có 1 GB lưu ảnh và video (video 10 giây khoảng 3–6 MB). Xem dung lượng ở mục 6 của `metrics.sql`.
    - Project tự tạm dừng nếu 7 ngày không có ai dùng.
    - Khi có người dùng thật nên nâng gói Pro (25 USD/tháng).
 
@@ -158,6 +174,7 @@ npm run deploy:web
 
 1. Môi trường `production` trên EAS phải có `EXPO_PUBLIC_SUPABASE_URL` và `EXPO_PUBLIC_SUPABASE_ANON_KEY`, giống `preview`. Thiếu 2 biến này thì app thoát ngay khi mở.
 2. Email hỗ trợ (`SUPPORT_EMAIL`) và địa chỉ bản web (`WEB_URL`) nằm trong [`src/constants/app.ts`](src/constants/app.ts). Đổi email thì chạy lại `npm run deploy:web` để trang web cập nhật theo.
+3. `PREMIUM_UPSELL` trong cùng file: khi `true`, người dùng Free thấy ổ khoá trên bộ lọc / video và màn Premium với nút "Sắp mở bán". **Chưa nối thanh toán mà nộp store thì đặt `false`**: Apple từ chối app có nút mua không bấm được. Người đã được bật Premium vẫn dùng bình thường.
 
 ### App Store Connect
 

@@ -26,6 +26,7 @@ import {
 import { timeAgo } from '@/services/postService';
 import { fetchPostsOf, groupVisits, type VisitedPlace } from '@/services/profileService';
 import { appAlert } from '@/lib/appAlert';
+import { handlePremiumError } from '@/lib/premium';
 import { askReport } from '@/lib/report';
 import { goBack } from '@/lib/navigation';
 
@@ -114,7 +115,7 @@ export default function UserProfileScreen() {
       await action();
       await load();
     } catch (e: any) {
-      appAlert('Không thực hiện được', e?.message ?? String(e));
+      if (!handlePremiumError(e)) appAlert('Không thực hiện được', e?.message ?? String(e));
     } finally {
       setBusy(false);
     }

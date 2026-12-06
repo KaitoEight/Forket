@@ -1,5 +1,5 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { CameraView, useCameraPermissions, type CameraType } from 'expo-camera';
+import { CameraView, useCameraPermissions, useMicrophonePermissions, type CameraType } from 'expo-camera';
 import { Image } from 'expo-image';
 import { router, useLocalSearchParams } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
@@ -8,6 +8,7 @@ import {
   ActivityIndicator,
   Keyboard,
   KeyboardAvoidingView,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -17,8 +18,10 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Text, TextInput } from '@/components/AppText';
+import { FilteredPhoto, FILTERS_SUPPORTED, PhotoEditPanel } from '@/components/FilterPreview';
 import { IconButton } from '@/components/IconButton';
 import { LocationPickerSheet } from '@/components/LocationPickerSheet';
+import { PostVideo } from '@/components/PostVideo';
 import { StarRating } from '@/components/StarRating';
 import { TagPicker } from '@/components/TagPicker';
 import { colors, radius, statusBarStyle } from '@/constants/theme';
@@ -38,7 +41,11 @@ import {
   type NearbyPlace,
 } from '@/services/placeService';
 import { MAX_AMOUNT, parseAmount } from '@/lib/money';
-import { createPost, squarePhoto } from '@/services/postService';
+import { createPost, squarePhoto, videoPoster } from '@/services/postService';
+import { PREMIUM_UPSELL } from '@/constants/app';
+import { applyEdit } from '@/lib/applyFilter';
+import { isEdited, NO_EDIT, type PhotoEdit } from '@/lib/photoFilters';
+import { askPremium, handlePremiumError, MAX_VIDEO_SECONDS, usePremium } from '@/lib/premium';
 import { saveReview } from '@/services/reviewService';
 import { appAlert } from '@/lib/appAlert';
 import { goBack } from '@/lib/navigation';
@@ -59,6 +66,16 @@ export default function CameraScreen() {
   const [capturing, setCapturing] = useState(false);
 
   const [photoUri, setPhotoUri] = useState<string | null>(null);
+  // Premium: quay video, bộ lọc màu, ảnh HD
+  const { premium } = usePremium();
+  const canVideo = Platform.OS !== 'web' && (premium || PREMIUM_UPSELL);
+  const [mode, setMode] = useState<'photo' | 'video'>('photo');
+  const [micPermission, requestMicPermission] = useMicrophonePermissions();
+  const [recording, setRecording] = useState(false);
+  const [elapsed, setElapsed] = useState(0);
+  const [videoUri, setVideoUri] = useState<string | null>(null);
+  const [edit, setEdit] = useState<PhotoEdit>(NO_EDIT);
+  const captured = !!(photoUri || videoUri);
   const [caption, setCaption] = useState('');
   const [sending, setSending] = useState(false);
 
@@ -93,13 +110,13 @@ export default function CameraScreen() {
       zoomStart.current = zoom;
     },
     onScale: (ratio) => setZoom(Math.min(1, Math.max(0, zoomStart.current + Math.log2(ratio) * 0.25))),
-    enabled: () => !photoUri,
+    enabled: () => !captured && !recording,
   });
 
   // Vuốt xuống (khi chưa chụp) → đóng camera
   const swipeHandlers = useVerticalSwipe({
     onSwipeDown: () => goBack(),
-    enabled: () => !photoUri && !keyboard.visible,
+    enabled: () => !captured && !recording && !keyboard.visible,
   });
 
   // Lấy vị trí ngầm khi mở app để gợi ý quán gần đây
@@ -168,8 +185,8 @@ export default function CameraScreen() {
     if (!cameraRef.current || capturing) return;
     setCapturing(true);
     try {
-      const pic = await cameraRef.current.takePictureAsync({ quality: 0.8 });
-      setPhotoUri(await squarePhoto(pic.uri, pic.width, pic.height));
+      const pic = await cameraRef.current.takePictureAsync({ quality: premium ? 1 : 0.8 });
+      setPhotoUri(await squarePhoto(pic.uri, pic.width, pic.height, premium));
     } catch (e: any) {
       appAlert('Không chụp được ảnh', e?.message ?? String(e));
     } finally {
@@ -177,8 +194,51 @@ export default function CameraScreen() {
     }
   };
 
+  // Đếm giây khi đang quay
+  useEffect(() => {
+    if (!recording) return;
+    const started = Date.now();
+    const timer = setInterval(() => setElapsed(Math.floor((Date.now() - started) / 1000)), 250);
+    return () => clearInterval(timer);
+  }, [recording]);
+
+  const switchMode = async (next: 'photo' | 'video') => {
+    if (next === mode || recording) return;
+    if (next === 'video' && !premium) {
+      askPremium('Quay video');
+      return;
+    }
+    // Không cho micro thì vẫn quay được (video không tiếng)
+    if (next === 'video' && !micPermission?.granted && micPermission?.canAskAgain !== false) {
+      await requestMicPermission();
+    }
+    setFlash(false);
+    setMode(next);
+  };
+
+  const toggleRecording = async () => {
+    const camera = cameraRef.current;
+    if (!camera) return;
+    if (recording) {
+      camera.stopRecording();
+      return;
+    }
+    setElapsed(0);
+    setRecording(true);
+    try {
+      const result = await camera.recordAsync({ maxDuration: MAX_VIDEO_SECONDS, maxFileSize: 18 * 1024 * 1024 });
+      if (result?.uri) setVideoUri(result.uri);
+    } catch (e: any) {
+      appAlert('Không quay được video', e?.message ?? String(e));
+    } finally {
+      setRecording(false);
+    }
+  };
+
   const discard = () => {
     setPhotoUri(null);
+    setVideoUri(null);
+    setEdit(NO_EDIT);
     setCaption('');
     setRating(0);
     setDish('');
@@ -186,7 +246,7 @@ export default function CameraScreen() {
   };
 
   const send = async () => {
-    if (!photoUri || sending) return;
+    if (!captured || sending) return;
     // Cú chạm để đóng bàn phím lỡ rơi trúng nút Gửi → bỏ qua, chưa gửi
     if (keyboard.visible || keyboard.justHidden()) {
       Keyboard.dismiss();
@@ -232,8 +292,11 @@ export default function CameraScreen() {
         setNewPlaceTags([]);
       }
 
+      // Video: ảnh bìa = khung hình đầu. Ảnh: áp bộ lọc + chỉnh sửa
+      const localUri = videoUri ? await videoPoster(videoUri) : await applyEdit(photoUri!, edit, premium ? 92 : 80);
       await createPost({
-        localUri: photoUri,
+        localUri,
+        videoUri,
         caption,
         placeId,
         lat: loc?.latitude,
@@ -252,7 +315,7 @@ export default function CameraScreen() {
       goBack();
       router.navigate('/feed');
     } catch (e: any) {
-      appAlert('Gửi thất bại', e?.message ?? String(e));
+      if (!handlePremiumError(e)) appAlert('Gửi thất bại', e?.message ?? String(e));
     } finally {
       setSending(false);
     }
@@ -326,17 +389,23 @@ export default function CameraScreen() {
           keyboardShouldPersistTaps="handled"
           automaticallyAdjustKeyboardInsets
           showsVerticalScrollIndicator={false}
-          scrollEnabled={!!photoUri}
+          scrollEnabled={captured}
         >
           {/* Khung ảnh vuông bo góc — chạm vào ảnh để đóng bàn phím */}
           <Pressable
             style={[styles.viewfinder, { width: size, height: size }]}
-            onPress={photoUri ? Keyboard.dismiss : undefined}
-            disabled={!photoUri}
+            onPress={captured ? Keyboard.dismiss : undefined}
+            disabled={!captured}
             accessible={false}
           >
-            {photoUri ? (
-              <Image source={{ uri: photoUri }} style={StyleSheet.absoluteFill} contentFit="cover" />
+            {videoUri ? (
+              <PostVideo uri={videoUri} />
+            ) : photoUri ? (
+              isEdited(edit) ? (
+                <FilteredPhoto uri={photoUri} edit={edit} size={size} />
+              ) : (
+                <Image source={{ uri: photoUri }} style={StyleSheet.absoluteFill} contentFit="cover" />
+              )
             ) : (
               <View style={StyleSheet.absoluteFill} {...pinchHandlers}>
                 <CameraView
@@ -346,11 +415,24 @@ export default function CameraScreen() {
                   flash={flash ? 'on' : 'off'}
                   mirror={facing === 'front'}
                   zoom={zoom}
+                  mode={mode === 'video' ? 'video' : 'picture'}
+                  videoQuality="720p"
+                  videoBitrate={3_000_000}
+                  mute={!micPermission?.granted}
                 />
               </View>
             )}
 
-            {!photoUri && zoom > 0.01 && (
+            {recording && (
+              <View style={styles.recBadge} pointerEvents="none">
+                <View style={styles.recDot} />
+                <Text style={styles.recText}>
+                  0:{String(elapsed).padStart(2, '0')} / 0:{String(MAX_VIDEO_SECONDS).padStart(2, '0')}
+                </Text>
+              </View>
+            )}
+
+            {!captured && zoom > 0.01 && (
               <View style={styles.zoomWrap} pointerEvents="box-none">
                 <Pressable style={styles.zoomPill} onPress={() => setZoom(0)} accessibilityLabel="Đặt lại zoom">
                   <Ionicons name="search" size={13} color={colors.onPhoto} />
@@ -362,7 +444,7 @@ export default function CameraScreen() {
               </View>
             )}
 
-            {photoUri && (
+            {captured && (
               <TextInput
                 style={styles.captionInput}
                 value={caption}
@@ -382,8 +464,19 @@ export default function CameraScreen() {
             )}
           </Pressable>
 
+          {/* Bộ lọc + chỉnh ảnh (Premium) */}
+          {photoUri && FILTERS_SUPPORTED && (premium || PREMIUM_UPSELL) && (
+            <PhotoEditPanel
+              uri={photoUri}
+              edit={edit}
+              onChange={setEdit}
+              locked={!premium}
+              onLocked={() => askPremium('Chỉnh ảnh')}
+            />
+          )}
+
           {/* Chọn quán (chỉ hiện sau khi chụp) */}
-          {photoUri && (
+          {captured && (
             <View style={styles.placePicker}>
               <ScrollView
                 horizontal
@@ -478,12 +571,12 @@ export default function CameraScreen() {
 
         {/* Hàng nút điều khiển. Đang gõ phím → chỉ hiện nút "Xong", không hiện nút Gửi */}
         <View style={styles.controls}>
-          {photoUri && keyboard.visible ? (
+          {captured && keyboard.visible ? (
             <Pressable style={styles.doneBtn} onPress={Keyboard.dismiss}>
               <Ionicons name="checkmark" size={18} color={colors.onAccent} />
               <Text style={styles.doneText}>Xong</Text>
             </Pressable>
-          ) : photoUri ? (
+          ) : captured ? (
             <>
               <IconButton icon="close" label="Huỷ ảnh" size={28} large onPress={discard} disabled={sending} />
               <Pressable
@@ -502,33 +595,66 @@ export default function CameraScreen() {
             </>
           ) : (
             <>
-              <IconButton
-                icon={flash ? 'flash' : 'flash-off'}
-                label="Đèn flash"
-                size={24}
-                large
-                color={flash ? colors.accent : colors.text}
-                onPress={() => setFlash((f) => !f)}
-              />
+              {mode === 'photo' ? (
+                <IconButton
+                  icon={flash ? 'flash' : 'flash-off'}
+                  label="Đèn flash"
+                  size={24}
+                  large
+                  color={flash ? colors.accent : colors.text}
+                  onPress={() => setFlash((f) => !f)}
+                />
+              ) : (
+                <View style={styles.controlSpacer} />
+              )}
               <Pressable
-                accessibilityLabel="Chụp ảnh"
-                style={({ pressed }) => [styles.shutterRing, pressed && styles.pressed]}
-                onPress={takePhoto}
+                accessibilityLabel={mode === 'video' ? (recording ? 'Dừng quay' : 'Quay video') : 'Chụp ảnh'}
+                style={({ pressed }) => [
+                  styles.shutterRing,
+                  mode === 'video' && styles.shutterRingVideo,
+                  pressed && styles.pressed,
+                ]}
+                onPress={mode === 'video' ? toggleRecording : takePhoto}
                 disabled={capturing}
               >
-                <View style={styles.shutterInner} />
+                <View
+                  style={
+                    mode === 'photo' ? styles.shutterInner : recording ? styles.shutterStop : styles.shutterRec
+                  }
+                />
               </Pressable>
               <IconButton
                 icon="camera-reverse"
                 label="Đổi camera"
                 size={26}
                 large
+                disabled={recording}
                 onPress={() => setFacing((f) => (f === 'back' ? 'front' : 'back'))}
               />
             </>
           )}
         </View>
 
+        {/* Ảnh / Video (video: Premium) */}
+        {!captured && canVideo && (
+          <View style={styles.modeRow}>
+            {(['photo', 'video'] as const).map((m) => (
+              <Pressable
+                key={m}
+                style={[styles.modeBtn, mode === m && styles.modeBtnActive]}
+                onPress={() => switchMode(m)}
+                disabled={recording}
+                accessibilityRole="button"
+                accessibilityState={{ selected: mode === m }}
+              >
+                {m === 'video' && !premium && <Ionicons name="lock-closed" size={11} color={colors.textMuted} />}
+                <Text style={[styles.modeText, mode === m && styles.modeTextActive]}>
+                  {m === 'photo' ? 'Ảnh' : 'Video'}
+                </Text>
+              </Pressable>
+            ))}
+          </View>
+        )}
       </View>
       <LocationPickerSheet
         visible={locSheetOpen}
@@ -673,6 +799,36 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   shutterInner: { width: 66, height: 66, borderRadius: 33, backgroundColor: colors.accent },
+  shutterRingVideo: { borderColor: colors.danger },
+  shutterRec: { width: 66, height: 66, borderRadius: 33, backgroundColor: colors.danger },
+  shutterStop: { width: 30, height: 30, borderRadius: 6, backgroundColor: colors.danger },
+  recBadge: {
+    position: 'absolute',
+    top: 14,
+    alignSelf: 'center',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: colors.overlay,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: radius.pill,
+  },
+  recDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: colors.danger },
+  recText: { color: colors.onPhoto, fontWeight: '700', fontSize: 13, fontVariant: ['tabular-nums'] },
+  modeRow: { flexDirection: 'row', justifyContent: 'center', gap: 6, paddingBottom: 4 },
+  modeBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+    borderRadius: radius.pill,
+    minHeight: 36,
+  },
+  modeBtnActive: { backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border },
+  modeText: { color: colors.textMuted, fontWeight: '700', fontSize: 14 },
+  modeTextActive: { color: colors.text },
   sendBtn: {
     width: 84,
     height: 84,

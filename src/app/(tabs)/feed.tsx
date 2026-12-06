@@ -1,5 +1,5 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { router } from 'expo-router';
+import { router, useIsFocused } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useRef, useState } from 'react';
 import {
@@ -22,6 +22,7 @@ import { IconButton } from '@/components/IconButton';
 import { SHARE_ICON, ShareCardSheet, canShareCard, type ShareCardPost } from '@/components/ShareCardSheet';
 import { TabHeader } from '@/components/TabHeader';
 import { NotificationBell } from '@/components/NotificationBell';
+import { PostVideo } from '@/components/PostVideo';
 import { ZoomableImage } from '@/components/ZoomableImage';
 import { EmptyArt } from '@/components/EmptyArt';
 import { colors, radius, statusBarStyle } from '@/constants/theme';
@@ -70,6 +71,8 @@ export default function HistoryScreen() {
   const [footerHeight, setFooterHeight] = useState(0);
   const [newCount, setNewCount] = useState(0);
   const [currentId, setCurrentId] = useState<string | null>(null);
+  // Rời tab Bảng tin / mở camera → dừng video
+  const focused = useIsFocused();
   const [bursts, setBursts] = useState<Burst[]>([]);
   const [toast, setToast] = useState<string | null>(null);
   const [sharePost, setSharePost] = useState<ShareCardPost | null>(null);
@@ -322,6 +325,7 @@ export default function HistoryScreen() {
             onShare={canShareCard ? () => setSharePost(item) : undefined}
             onReport={() => reportPost(item)}
             onBlock={() => blockAuthor(item)}
+            active={focused && item.id === currentPost?.id}
           />
         )}
       />
@@ -415,8 +419,11 @@ function PostPage({
   onShare,
   onReport,
   onBlock,
+  active,
 }: {
   post: Post;
+  /** Đang hiện trên màn hình → video tự phát */
+  active: boolean;
   size: number;
   height: number;
   meId: string | undefined;
@@ -442,7 +449,11 @@ function PostPage({
     >
       <View style={[styles.photo, { width: size, height: size }]}>
         {/* Chụm 2 ngón (hoặc chạm đúp) để zoom ảnh */}
-        <ZoomableImage uri={post.image_url} contentFit="cover" transition={200} />
+        {post.video_url ? (
+          <PostVideo uri={post.video_url} poster={post.image_url} active={active} />
+        ) : (
+          <ZoomableImage uri={post.image_url} contentFit="cover" transition={200} />
+        )}
         {post.caption ? (
           <View style={styles.captionPill}>
             <Text style={styles.captionText}>{post.caption}</Text>

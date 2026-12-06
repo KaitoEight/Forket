@@ -151,6 +151,7 @@ function RootStack() {
           <Stack.Screen name="settings/privacy" options={{ animation: 'slide_from_right' }} />
           <Stack.Screen name="settings/blocked" options={{ animation: 'slide_from_right' }} />
           <Stack.Screen name="settings/password" options={{ animation: 'slide_from_right' }} />
+          <Stack.Screen name="premium" options={{ animation: 'slide_from_bottom' }} />
           <Stack.Screen
             name="intro"
             options={{

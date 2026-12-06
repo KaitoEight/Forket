@@ -225,6 +225,13 @@ async function deleteMyFiles(me: string) {
       const { error } = await supabase.storage.from('photos').remove(all.slice(i, i + 100));
       if (error) console.warn('Không xoá được một số ảnh:', error.message);
     }
+    // Video (Premium): mọi file nằm trong thư mục videos/<id của tôi>
+    const videos = await supabase.storage.from('videos').list(me, { limit: 1000 });
+    const videoPaths = (videos.data ?? []).map((f) => `${me}/${f.name}`);
+    for (let i = 0; i < videoPaths.length; i += 100) {
+      const { error } = await supabase.storage.from('videos').remove(videoPaths.slice(i, i + 100));
+      if (error) console.warn('Không xoá được một số video:', error.message);
+    }
   } catch (e: any) {
     console.warn('Không dọn được ảnh:', e?.message ?? e);
   }

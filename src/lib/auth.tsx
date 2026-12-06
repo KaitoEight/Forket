@@ -22,6 +22,8 @@ export type MyProfile = Profile & {
   share_activity: boolean;
   discoverable: 'everyone' | 'qr_only';
   friend_code: string | null;
+  /** Hết hạn Premium (null = chưa có) */
+  premium_until: string | null;
 };
 
 type AuthState = {
@@ -55,6 +57,8 @@ async function fetchMyProfile(userId: string): Promise<MyProfile | null> {
   }
   const d = res.data as Partial<MyProfile> | null;
   if (!d) return null;
+  // Đọc riêng: server chưa chạy migration Premium thì chỉ coi như chưa có Premium
+  const premium = await supabase.from('profiles').select('premium_until').eq('id', userId).maybeSingle();
   return {
     id: d.id!,
     username: d.username!,
@@ -64,6 +68,7 @@ async function fetchMyProfile(userId: string): Promise<MyProfile | null> {
     share_activity: d.share_activity ?? true,
     discoverable: d.discoverable ?? 'everyone',
     friend_code: d.friend_code ?? null,
+    premium_until: (premium.data as { premium_until?: string | null } | null)?.premium_until ?? null,
   };
 }
 
