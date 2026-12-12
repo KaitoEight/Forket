@@ -4,6 +4,7 @@ import { createContext, use, useCallback, useEffect, useState, type ReactNode } 
 import { saveLastAccount } from './lastAccount';
 import { cleanText, hasProfanity } from './profanity';
 import { unregisterPush } from './push';
+import { clearWidget } from './widget';
 import { GENERIC_ERROR, setupError } from './setupError';
 import { supabase } from './supabase';
 
@@ -223,6 +224,7 @@ export async function signIn(email: string, password: string) {
 
 export async function signOut() {
   await unregisterPush();
+  await clearWidget();
   await supabase.auth.signOut();
 }
 

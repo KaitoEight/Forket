@@ -1,0 +1,17 @@
+{
+  "name": "Forket",
+  "short_name": "Forket",
+  "description": "Chia sẻ món ngon và quán quen với bạn bè.",
+  "lang": "vi",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#F6F0E1",
+  "theme_color": "#F6F0E1",
+  "icons": [
+    { "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

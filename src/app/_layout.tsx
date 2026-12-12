@@ -16,6 +16,7 @@ import { AuthProvider, useAuth } from '@/lib/auth';
 import { installGlobalErrorLogging, logError } from '@/lib/errorLog';
 import { takeInvite } from '@/lib/pendingInvite';
 import { openFromPush, registerForPush } from '@/lib/push';
+import { syncWidget } from '@/lib/widget';
 import { loadCategories } from '@/services/categoryService';
 import { clearMustTry, loadMustTry } from '@/services/mustTryService';
 
@@ -80,6 +81,11 @@ function RootStack() {
   // Đăng nhập xong → đăng ký nhận thông báo đẩy cho máy này (chỉ khi đã cho phép; chưa thì hỏi sau, đúng lúc)
   useEffect(() => {
     if (userId) registerForPush();
+  }, [userId]);
+
+  // Widget màn hình chính (iOS): ghi khoá widget của tài khoản đang dùng
+  useEffect(() => {
+    if (userId) syncWidget();
   }, [userId]);
 
   // Danh sách quán "Yêu thích" của tài khoản đang dùng (đăng xuất thì xoá khỏi bộ nhớ)

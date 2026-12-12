@@ -30,6 +30,7 @@ import { useKeyboardVisible } from '@/hooks/useKeyboardVisible';
 import { useAuth } from '@/lib/auth';
 import { replyToPost } from '@/services/chatService';
 import { blockUser, fetchFriends } from '@/services/friendService';
+import { refreshWidget } from '@/lib/widget';
 import { subscribeToPlaceEdits } from '@/services/placeService';
 import {
   fetchPostById,
@@ -115,6 +116,7 @@ export default function HistoryScreen() {
     const unsubPosts = subscribeToNewPosts((post) => {
       if (cancelled || knownIds.current.has(post.id)) return;
       knownIds.current.add(post.id);
+      refreshWidget(); // bạn bè vừa đăng → widget cập nhật ngay
       if (pageIndex.current > 0) setNewCount((n) => n + 1);
       setPosts((prev) => mergePosts(prev, [post]));
       setError(null);

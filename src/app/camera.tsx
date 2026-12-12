@@ -51,6 +51,7 @@ import { saveReview } from '@/services/reviewService';
 import { appAlert } from '@/lib/appAlert';
 import { goBack } from '@/lib/navigation';
 import { askPushAtGoodMoment } from '@/lib/push';
+import { refreshWidget } from '@/lib/widget';
 
 type PlaceChoice = { kind: 'existing'; place: NearbyPlace } | { kind: 'new' } | null;
 
@@ -355,6 +356,7 @@ export default function CameraScreen() {
       discard();
       // Vừa đăng ảnh → hỏi quyền báo khi bạn bè thả tim / bình luận
       askPushAtGoodMoment();
+      refreshWidget();
       // Đóng camera → mở Bảng tin để thấy món vừa đăng
       goBack();
       router.navigate('/feed');

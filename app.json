@@ -52,6 +52,11 @@
             ]
           }
         ]
+      },
+      "entitlements": {
+        "com.apple.security.application-groups": [
+          "group.com.flycody.forket"
+        ]
       }
     },
     "android": {
@@ -127,7 +132,8 @@
           "motionPermission": "Forket dùng cảm biến chuyển động để nhận biết khi bạn lắc máy."
         }
       ],
-      "expo-video"
+      "expo-video",
+      "@bacons/apple-targets"
     ],
     "experiments": {
       "typedRoutes": true,

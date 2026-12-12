@@ -124,6 +124,23 @@ npx tsc --noEmit   # typecheck
 npx expo lint      # lint
 ```
 
+## Widget màn hình chính (iOS)
+
+Ảnh check-in mới nhất của bạn bè hiện ngay trên màn hình chính, kiểu Locket. Có 3 cỡ: nhỏ, vừa, lớn. Bấm vào widget thì mở Bảng tin.
+
+- Widget viết bằng SwiftUI trong [`targets/widget`](targets/widget), được gắn vào app bằng [`@bacons/apple-targets`](https://github.com/EvanBacon/expo-apple-targets). Cần iOS 17+.
+- Widget tự tải ảnh mới khoảng mỗi 15 phút, kể cả khi app đang tắt. App cũng bảo widget tải lại ngay khi bạn đăng ảnh hoặc bảng tin có ảnh mới.
+- Widget không dùng phiên đăng nhập của app. Mỗi người có một **khoá widget** riêng, chỉ dùng được để đọc ảnh mới nhất của bạn bè, và bị thu hồi khi đăng xuất. App lưu khoá vào App Group `group.com.flycody.forket`.
+- Mất mạng thì widget hiện lại ảnh tải được gần nhất.
+- Không chạy trong Expo Go và Simulator chưa có dữ liệu thật. Phải build bằng EAS rồi cài lên iPhone.
+
+Cài đặt:
+
+1. Chạy `20261212000000_widget.sql`.
+2. Thêm Apple Team ID vào `app.json` → `expo.ios.appleTeamId` (xem ở [developer.apple.com/account](https://developer.apple.com/account) → Membership details).
+3. Build iOS: `npx eas-cli@latest build -p ios --profile production` (hoặc `npx testflight`). EAS tự tạo App Group và chứng chỉ cho widget.
+4. Trên iPhone: giữ màn hình chính → **+** → tìm **Forket** → chọn cỡ widget.
+
 ## Thông báo đẩy
 
 1. Chạy `20261114000000_push_notifications.sql` (bật extension `pg_net`, server tự gọi Expo Push API, không cần Edge Function).
