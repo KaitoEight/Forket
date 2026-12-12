@@ -18,6 +18,7 @@ import {
   fetchConversations,
   fetchUpcomingInvites,
   getDirectConversation,
+  onConversationRead,
   previewText,
   subscribeToMessages,
   subscribeToVotes,
@@ -60,10 +61,17 @@ export default function ChatListScreen() {
       load();
       const unsubscribe = subscribeToMessages(() => load());
       const unsubVotes = subscribeToVotes(() => loadUpcoming());
+      // Thoát khung chat: lệnh "đã đọc" có thể xong SAU lần tải lại ở trên → xoá số chưa đọc + tải lại
+      const unsubRead = onConversationRead((conversationId) => {
+        if (!active) return;
+        setItems((prev) => prev.map((c) => (c.conversation_id === conversationId ? { ...c, unread: 0 } : c)));
+        load();
+      });
       return () => {
         active = false;
         unsubscribe();
         unsubVotes();
+        unsubRead();
       };
     }, [meId])
   );

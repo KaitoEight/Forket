@@ -18,7 +18,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Text, TextInput } from '@/components/AppText';
-import { FilteredPhoto, FILTERS_SUPPORTED, PhotoEditPanel } from '@/components/FilterPreview';
+import { FilteredPhoto, FILTERS_SUPPORTED, PhotoEditPanel, type OutlineStatus } from '@/components/FilterPreview';
 import { IconButton } from '@/components/IconButton';
 import { LocationPickerSheet } from '@/components/LocationPickerSheet';
 import { PostVideo } from '@/components/PostVideo';
@@ -44,11 +44,13 @@ import { MAX_AMOUNT, parseAmount } from '@/lib/money';
 import { createPost, squarePhoto, videoPoster } from '@/services/postService';
 import { PREMIUM_UPSELL } from '@/constants/app';
 import { applyEdit } from '@/lib/applyFilter';
-import { isEdited, NO_EDIT, type PhotoEdit } from '@/lib/photoFilters';
-import { askPremium, handlePremiumError, MAX_VIDEO_SECONDS, usePremium } from '@/lib/premium';
+import { foodOutline } from '@/lib/foodOutline';
+import { isEdited, NO_EDIT, usesPremium, withoutPremium, type FoodOutline, type PhotoEdit } from '@/lib/photoFilters';
+import { askPremium, handlePremiumError, MAX_VIDEO_SECONDS, openPremium, usePremium } from '@/lib/premium';
 import { saveReview } from '@/services/reviewService';
 import { appAlert } from '@/lib/appAlert';
 import { goBack } from '@/lib/navigation';
+import { askPushAtGoodMoment } from '@/lib/push';
 
 type PlaceChoice = { kind: 'existing'; place: NearbyPlace } | { kind: 'new' } | null;
 
@@ -75,6 +77,10 @@ export default function CameraScreen() {
   const [elapsed, setElapsed] = useState(0);
   const [videoUri, setVideoUri] = useState<string | null>(null);
   const [edit, setEdit] = useState<PhotoEdit>(NO_EDIT);
+  // Viền món ăn cho nét vẽ: chỉ tách nền khi người dùng chọn một nét vẽ (tốn ~0.5–1 giây)
+  const [outline, setOutline] = useState<FoodOutline | null>(null);
+  const [outlineStatus, setOutlineStatus] = useState<OutlineStatus>('idle');
+  const outlineFor = useRef<string | null>(null);
   const captured = !!(photoUri || videoUri);
   const [caption, setCaption] = useState('');
   const [sending, setSending] = useState(false);
@@ -187,6 +193,8 @@ export default function CameraScreen() {
     try {
       const pic = await cameraRef.current.takePictureAsync({ quality: premium ? 1 : 0.8 });
       setPhotoUri(await squarePhoto(pic.uri, pic.width, pic.height, premium));
+      setOutline(null);
+      setOutlineStatus('idle');
     } catch (e: any) {
       appAlert('Không chụp được ảnh', e?.message ?? String(e));
     } finally {
@@ -235,21 +243,55 @@ export default function CameraScreen() {
     }
   };
 
+  const findOutline = () => {
+    if (!photoUri) return;
+    const uri = photoUri;
+    outlineFor.current = uri;
+    setOutlineStatus('loading');
+    foodOutline(uri)
+      .catch(() => null)
+      .then((found) => {
+        if (outlineFor.current !== uri) return; // đã chụp ảnh khác
+        setOutline(found);
+        setOutlineStatus(found ? 'ready' : 'none');
+      });
+  };
+
   const discard = () => {
     setPhotoUri(null);
     setVideoUri(null);
     setEdit(NO_EDIT);
+    setOutline(null);
+    setOutlineStatus('idle');
+    outlineFor.current = null;
     setCaption('');
     setRating(0);
     setDish('');
     setPriceText('');
   };
 
-  const send = async () => {
+  const send = async (photoEdit: PhotoEdit = edit): Promise<void> => {
     if (!captured || sending) return;
     // Cú chạm để đóng bàn phím lỡ rơi trúng nút Gửi → bỏ qua, chưa gửi
     if (keyboard.visible || keyboard.justHidden()) {
       Keyboard.dismiss();
+      return;
+    }
+    // Đã thử hiệu ứng Premium mà chưa có Premium → mua, hoặc gửi bản bỏ hiệu ứng đó
+    if (photoUri && !premium && usesPremium(photoEdit)) {
+      const plain = withoutPremium(photoEdit);
+      if (!PREMIUM_UPSELL) return send(plain);
+      appAlert('Hiệu ứng Premium', undefined, [
+        { text: 'Để sau', style: 'cancel' },
+        {
+          text: 'Gửi bản thường',
+          onPress: () => {
+            setEdit(plain);
+            send(plain);
+          },
+        },
+        { text: 'Xem Premium', onPress: openPremium },
+      ]);
       return;
     }
     const price = priceText.trim() ? parseAmount(priceText) : null;
@@ -293,7 +335,7 @@ export default function CameraScreen() {
       }
 
       // Video: ảnh bìa = khung hình đầu. Ảnh: áp bộ lọc + chỉnh sửa
-      const localUri = videoUri ? await videoPoster(videoUri) : await applyEdit(photoUri!, edit, premium ? 92 : 80);
+      const localUri = videoUri ? await videoPoster(videoUri) : await applyEdit(photoUri!, photoEdit, premium ? 92 : 80, outline);
       await createPost({
         localUri,
         videoUri,
@@ -311,6 +353,8 @@ export default function CameraScreen() {
         );
       }
       discard();
+      // Vừa đăng ảnh → hỏi quyền báo khi bạn bè thả tim / bình luận
+      askPushAtGoodMoment();
       // Đóng camera → mở Bảng tin để thấy món vừa đăng
       goBack();
       router.navigate('/feed');
@@ -402,7 +446,7 @@ export default function CameraScreen() {
               <PostVideo uri={videoUri} />
             ) : photoUri ? (
               isEdited(edit) ? (
-                <FilteredPhoto uri={photoUri} edit={edit} size={size} />
+                <FilteredPhoto uri={photoUri} edit={edit} size={size} outline={outline} />
               ) : (
                 <Image source={{ uri: photoUri }} style={StyleSheet.absoluteFill} contentFit="cover" />
               )
@@ -464,14 +508,16 @@ export default function CameraScreen() {
             )}
           </Pressable>
 
-          {/* Bộ lọc + chỉnh ảnh (Premium) */}
-          {photoUri && FILTERS_SUPPORTED && (premium || PREMIUM_UPSELL) && (
+          {/* Bộ lọc + chỉnh ảnh + vẽ quanh món (một phần miễn phí, còn lại Premium) */}
+          {photoUri && FILTERS_SUPPORTED && (
             <PhotoEditPanel
               uri={photoUri}
               edit={edit}
               onChange={setEdit}
-              locked={!premium}
-              onLocked={() => askPremium('Chỉnh ảnh')}
+              premium={premium}
+              showPremium={PREMIUM_UPSELL}
+              outlineStatus={outlineStatus}
+              onNeedOutline={findOutline}
             />
           )}
 
@@ -582,7 +628,7 @@ export default function CameraScreen() {
               <Pressable
                 accessibilityLabel="Gửi"
                 style={({ pressed }) => [styles.sendBtn, pressed && styles.pressed]}
-                onPress={send}
+                onPress={() => send()}
                 disabled={sending}
               >
                 {sending ? (

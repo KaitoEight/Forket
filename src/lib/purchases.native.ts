@@ -37,6 +37,12 @@ const PACKAGE_PLAN: Partial<Record<PACKAGE_TYPE, PlanId>> = {
 
 let packages: Partial<Record<PlanId, PurchasesPackage>> = {};
 
+const TRIAL_UNIT: Record<string, string> = { DAY: 'ngày', WEEK: 'tuần', MONTH: 'tháng', YEAR: 'năm' };
+
+function trialLabel(unit: string, count: number) {
+  return `${count} ${TRIAL_UNIT[unit] ?? unit.toLowerCase()}`;
+}
+
 export async function loadPlans(userId: string): Promise<Plan[]> {
   if (!PAYMENTS_ENABLED) return DEFAULT_PLANS;
   await identify(userId);
@@ -46,10 +52,16 @@ export async function loadPlans(userId: string): Promise<Plan[]> {
     const plan = PACKAGE_PLAN[p.packageType];
     if (plan) packages[plan] = p;
   }
-  return DEFAULT_PLANS.filter((p) => packages[p.id]).map((p) => ({
-    ...p,
-    price: packages[p.id]!.product.priceString,
-  }));
+  return DEFAULT_PLANS.filter((p) => packages[p.id]).map((p) => {
+    const product = packages[p.id]!.product;
+    const intro = product.introPrice;
+    return {
+      ...p,
+      price: product.priceString,
+      perMonth: p.id === 'year' ? (product.pricePerMonthString ?? undefined) : undefined,
+      trial: intro && intro.price === 0 ? trialLabel(intro.periodUnit, intro.periodNumberOfUnits * Math.max(1, intro.cycles)) : undefined,
+    };
+  });
 }
 
 export async function buyPlan(userId: string, plan: PlanId): Promise<BuyResult> {

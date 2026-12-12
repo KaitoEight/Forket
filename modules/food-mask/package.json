@@ -1,0 +1,8 @@
+{
+  "name": "food-mask",
+  "version": "0.1.0",
+  "description": "Tách món ăn khỏi nền (Vision trên iOS, ML Kit trên Android)",
+  "main": "index.ts",
+  "license": "MIT",
+  "private": true
+}

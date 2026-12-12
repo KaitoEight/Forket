@@ -77,7 +77,7 @@ function RootStack() {
     if (userId) loadCategories().catch((e) => console.warn('Không nạp được loại quán:', e?.message ?? e));
   }, [userId]);
 
-  // Đăng nhập xong → đăng ký nhận thông báo đẩy cho máy này
+  // Đăng nhập xong → đăng ký nhận thông báo đẩy cho máy này (chỉ khi đã cho phép; chưa thì hỏi sau, đúng lúc)
   useEffect(() => {
     if (userId) registerForPush();
   }, [userId]);

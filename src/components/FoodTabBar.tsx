@@ -8,7 +8,7 @@ import { Text } from '@/components/AppText';
 import { colors } from '@/constants/theme';
 import { useUnreadNotifications } from '@/hooks/useUnreadNotifications';
 import { useAuth } from '@/lib/auth';
-import { countUnreadMessages, subscribeToMessages } from '@/services/chatService';
+import { countUnreadMessages, onConversationRead, subscribeToMessages } from '@/services/chatService';
 
 type IconName = ComponentProps<typeof Ionicons>['name'];
 
@@ -38,9 +38,12 @@ export function FoodTabBar({ state, emitter, navigateToTab, insets }: BottomTabB
     const unsubMessages = subscribeToMessages((_id, _conv, senderId) => {
       if (senderId !== userId) refreshUnread();
     });
+    // Vừa đọc 1 cuộc trò chuyện (server đã lưu) → đếm lại
+    const unsubRead = onConversationRead(() => refreshUnread());
     return () => {
       active = false;
       unsubMessages();
+      unsubRead();
     };
   }, [userId]);
 

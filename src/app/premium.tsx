@@ -171,6 +171,7 @@ export default function PremiumScreen() {
                     )}
                     <Text style={styles.planTitle}>{p.title}</Text>
                     <Text style={styles.planPrice}>{p.price}</Text>
+                    {p.perMonth && <Text style={styles.planSub}>≈ {p.perMonth}/tháng</Text>}
                   </Pressable>
                 );
               })}
@@ -186,11 +187,21 @@ export default function PremiumScreen() {
               {busy === 'buy' ? (
                 <ActivityIndicator color={colors.onAccent} />
               ) : (
-                <Text style={styles.buyText}>{premium ? 'Gia hạn' : 'Mua'} · {selectedPlan?.price}</Text>
+                <Text style={styles.buyText}>
+                  {selectedPlan?.trial && !premium
+                    ? `Dùng thử ${selectedPlan.trial} miễn phí`
+                    : `${premium ? 'Gia hạn' : 'Mua'} · ${selectedPlan?.price}`}
+                </Text>
               )}
             </Pressable>
 
-            {!IS_WEB && <Text style={styles.fine}>Tự gia hạn, huỷ bất cứ lúc nào trong cài đặt của store.</Text>}
+            {!IS_WEB && (
+              <Text style={styles.fine}>
+                {selectedPlan?.trial && !premium
+                  ? `Sau ${selectedPlan.trial} dùng thử: ${selectedPlan.price}, tự gia hạn, huỷ bất cứ lúc nào trong cài đặt của store.`
+                  : 'Tự gia hạn, huỷ bất cứ lúc nào trong cài đặt của store.'}
+              </Text>
+            )}
           </>
         ) : (
           !premium && (
@@ -275,6 +286,7 @@ const styles = StyleSheet.create({
   planOn: { borderColor: colors.accent, backgroundColor: colors.accentSoft },
   planTitle: { color: colors.text, fontWeight: '700', fontSize: 15 },
   planPrice: { color: colors.text, fontWeight: '900', fontSize: 20 },
+  planSub: { color: colors.textMuted, fontWeight: '600', fontSize: 12 },
   saving: {
     position: 'absolute',
     top: 10,

@@ -1,10 +1,16 @@
 import { ImageFormat, Skia, TileMode } from '@shopify/react-native-skia';
 import { File, Paths } from 'expo-file-system';
 
-import { editMatrix, isEdited, vignetteAlpha, type PhotoEdit } from './photoFilters';
+import { drawDoodle } from './doodleDraw';
+import { editMatrix, isEdited, vignetteAlpha, type FoodOutline, type PhotoEdit } from './photoFilters';
 
-/** Áp bộ lọc + chỉnh sửa lên ảnh → file JPEG mới trong cache (không chỉnh gì thì trả lại ảnh cũ) */
-export async function applyEdit(uri: string, edit: PhotoEdit, quality = 92): Promise<string> {
+/** Áp bộ lọc + chỉnh sửa (+ nét vẽ quanh món) lên ảnh → file JPEG mới trong cache (không chỉnh gì thì trả lại ảnh cũ) */
+export async function applyEdit(
+  uri: string,
+  edit: PhotoEdit,
+  quality = 92,
+  outline: FoodOutline | null = null
+): Promise<string> {
   if (!isEdited(edit)) return uri;
   const image = Skia.Image.MakeImageFromEncoded(await Skia.Data.fromURI(uri));
   if (!image) throw new Error('Không đọc được ảnh để chỉnh.');
@@ -36,6 +42,8 @@ export async function applyEdit(uri: string, edit: PhotoEdit, quality = 92): Pro
     );
     canvas.drawRect(Skia.XYWHRect(0, 0, w, h), shade);
   }
+
+  drawDoodle(canvas, outline, edit.doodle, w, h);
 
   surface.flush();
   const bytes = surface.makeImageSnapshot().encodeToBytes(ImageFormat.JPEG, quality);

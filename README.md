@@ -49,6 +49,11 @@ Dự án làm cho vui, viết bằng **Expo (React Native)** và dùng **Supabas
   - Chỉnh ảnh sau khi chụp (Skia), kiểu Instagram:
     - Tab **Bộ lọc**: 8 bộ lọc màu, kéo thanh để chỉnh độ mạnh.
     - Tab **Chỉnh sửa**: Độ sáng, Tương phản, Bão hoà, Độ ấm, Phai màu, Tối viền. Bấm số trên thanh kéo để về 0.
+    - Tab **Vẽ**: nét trang trí bám quanh viền món ăn (Viền, Nét bút, Chấm bi, Tim, Lấp lánh).
+      - App tự tách món khỏi nền bằng module native [`modules/food-mask`](modules/food-mask): Vision trên iOS 17+, ML Kit trên Android.
+      - Chỉ có ở bản build (EAS). Expo Go, Simulator iOS và web không có tab này.
+    - Miễn phí: bộ lọc Ngon, Tươi, Đen trắng; Độ sáng, Tương phản; nét Viền. Mục khác có ổ khoá.
+    - Người dùng Free thử được mọi mục trên ảnh của mình. Bấm Gửi mà đang dùng mục có khoá thì app hỏi: mua Premium hoặc gửi bản bỏ các mục đó.
     - Bản web không có chỉnh ảnh.
   - Ảnh HD 2048px (Free: 1080px).
   - Giới hạn bạn bè và quyền đăng video được kiểm tra trên server. Người dùng không tự bật Premium được.
@@ -123,7 +128,9 @@ npx expo lint      # lint
 
 1. Chạy `20261114000000_push_notifications.sql` (bật extension `pg_net`, server tự gọi Expo Push API, không cần Edge Function).
 2. Chạy `npx eas-cli@latest init` một lần để có `projectId`, rồi build bằng `eas build --profile development` (Expo Go trên Android không nhận push từ xa).
-3. Đăng nhập trên máy thật, cho phép thông báo. Token được lưu ở bảng `push_tokens` và gỡ khi đăng xuất.
+3. Đăng nhập trên máy thật. Token được lưu ở bảng `push_tokens` và gỡ khi đăng xuất.
+   - App **không** hỏi quyền thông báo lúc vừa mở. Nó hỏi ngay sau khi người dùng gửi / đồng ý lời mời kết bạn hoặc đăng ảnh đầu tiên. iOS chỉ cho hỏi một lần, hỏi lúc có lý do thì ít bị từ chối hơn.
+4. Chạy `20261210000000_new_post_push.sql`: bạn bè đăng ảnh thì những người bạn còn lại nhận push ("An vừa check-in ở Phở Thìn"). Mỗi người đăng chỉ tạo 1 push trong 30 phút.
 
 ## Bản web
 

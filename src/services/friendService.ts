@@ -1,4 +1,5 @@
 import { requireUserId, type Profile } from '../lib/auth';
+import { askPushAtGoodMoment } from '../lib/push';
 import { setupError } from '../lib/setupError';
 import { supabase } from '../lib/supabase';
 
@@ -65,6 +66,8 @@ export async function sendFriendRequest(userId: string) {
     .insert({ requester_id: me, addressee_id: userId, status: 'pending' });
   if (error?.code === '23505') throw new Error('Hai bạn đã có lời mời hoặc đã là bạn bè.');
   if (error) throw error;
+  // Vừa mời kết bạn → lúc hợp lý nhất để xin quyền báo khi họ đồng ý
+  askPushAtGoodMoment();
 }
 
 export async function acceptFriendRequest(friendshipId: string) {
@@ -73,6 +76,7 @@ export async function acceptFriendRequest(friendshipId: string) {
     .update({ status: 'accepted' })
     .eq('id', friendshipId);
   if (error) throw error;
+  askPushAtGoodMoment();
 }
 
 /** Từ chối lời mời / huỷ lời mời đã gửi / huỷ kết bạn */

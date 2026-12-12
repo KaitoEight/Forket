@@ -29,7 +29,7 @@ import { colors, radius, statusBarStyle } from '@/constants/theme';
 import { useKeyboardVisible } from '@/hooks/useKeyboardVisible';
 import { useAuth } from '@/lib/auth';
 import { replyToPost } from '@/services/chatService';
-import { blockUser } from '@/services/friendService';
+import { blockUser, fetchFriends } from '@/services/friendService';
 import { subscribeToPlaceEdits } from '@/services/placeService';
 import {
   fetchPostById,
@@ -85,6 +85,20 @@ export default function HistoryScreen() {
   useEffect(() => {
     knownIds.current = new Set(posts.map((p) => p.id));
   }, [posts]);
+
+  // Bảng tin trống: chưa có bạn nào → việc cần làm trước là thêm bạn, không phải chụp ảnh
+  const [hasFriends, setHasFriends] = useState<boolean | null>(null);
+  const feedEmpty = !loading && !error && posts.length === 0;
+  useEffect(() => {
+    if (!feedEmpty || !focused) return;
+    let cancelled = false;
+    fetchFriends()
+      .then((list) => !cancelled && setHasFriends(list.length > 0))
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [feedEmpty, focused]);
 
   const replacePost = (post: Post) =>
     setPosts((prev) => prev.map((p) => (p.id === post.id ? post : p)));
@@ -286,9 +300,19 @@ export default function HistoryScreen() {
               ? `Không tải được: ${error}`
               : 'Chưa có ảnh nào'}
           </Text>
-          <Pressable style={styles.retryBtn} onPress={error ? retry : () => router.push('/camera')}>
-            <Text style={styles.retryText}>{error ? 'Thử lại' : 'Check-in món đầu tiên'}</Text>
-          </Pressable>
+          {error ? (
+            <Pressable style={styles.retryBtn} onPress={retry}>
+              <Text style={styles.retryText}>Thử lại</Text>
+            </Pressable>
+          ) : hasFriends === false ? (
+            <Pressable style={styles.retryBtn} onPress={() => router.push('/qr')}>
+              <Text style={styles.retryText}>Thêm bạn</Text>
+            </Pressable>
+          ) : (
+            <Pressable style={styles.retryBtn} onPress={() => router.push('/camera')}>
+              <Text style={styles.retryText}>Check-in món đầu tiên</Text>
+            </Pressable>
+          )}
         </View>
       );
     }

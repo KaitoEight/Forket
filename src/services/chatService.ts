@@ -278,9 +278,24 @@ export async function sendImageMessage(
   });
 }
 
+// Đánh dấu đã đọc xong (đã lưu trên server) → thanh tab + danh sách chat đếm lại.
+// Nếu đếm ngay khi có tin mới / khi vừa thoát chat thì server chưa kịp lưu → vẫn hiện "chưa đọc".
+const readListeners = new Set<(conversationId: string) => void>();
+
+export function onConversationRead(listener: (conversationId: string) => void) {
+  readListeners.add(listener);
+  return () => {
+    readListeners.delete(listener);
+  };
+}
+
 export async function markConversationRead(conversationId: string) {
   const { error } = await supabase.rpc('mark_conversation_read', { conv: conversationId });
-  if (error) console.warn('Không đánh dấu đã đọc được:', error.message);
+  if (error) {
+    console.warn('Không đánh dấu đã đọc được:', error.message);
+    return;
+  }
+  readListeners.forEach((listener) => listener(conversationId));
 }
 
 export async function countUnreadMessages() {

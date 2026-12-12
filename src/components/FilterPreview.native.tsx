@@ -2,6 +2,8 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import {
   Canvas,
   ColorMatrix,
+  createPicture,
+  Picture as SkiaPicture,
   Image as SkiaImage,
   RadialGradient,
   Rect,
@@ -9,23 +11,30 @@ import {
   vec,
   type SkImage,
 } from '@shopify/react-native-skia';
-import { useState, type ComponentProps } from 'react';
-import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { useMemo, useState, type ComponentProps } from 'react';
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 
 import { AdjustSlider } from '@/components/AdjustSlider';
 import { Text } from '@/components/AppText';
 import { colors, radius } from '@/constants/theme';
+import { drawDoodle } from '@/lib/doodleDraw';
+import { OUTLINE_SUPPORTED } from '@/lib/foodOutline';
 import {
   ADJUST_TOOLS,
+  DOODLES,
   editMatrix,
   PHOTO_FILTERS,
   vignetteAlpha,
   type AdjustKey,
+  type DoodleId,
+  type FoodOutline,
   type ColorMatrix as Matrix,
   type PhotoEdit,
 } from '@/lib/photoFilters';
 
 export const FILTERS_SUPPORTED = true;
+
+export type OutlineStatus = 'idle' | 'loading' | 'ready' | 'none';
 
 type IconName = ComponentProps<typeof Ionicons>['name'];
 
@@ -52,53 +61,102 @@ export function Vignette({ size, alpha }: { size: number; alpha: number }) {
   );
 }
 
+/** Nét vẽ quanh món (cùng hàm vẽ với lúc xuất ảnh) */
+function Doodle({ outline, doodle, size }: { outline: FoodOutline | null; doodle: DoodleId; size: number }) {
+  const picture = useMemo(
+    () =>
+      outline && doodle !== 'none'
+        ? createPicture((canvas) => drawDoodle(canvas, outline, doodle, size, size), { width: size, height: size })
+        : null,
+    [outline, doodle, size]
+  );
+  return picture ? <SkiaPicture picture={picture} /> : null;
+}
+
 /** Ảnh vuông đã chỉnh (xem trước) */
-export function FilteredPhoto({ uri, edit, size }: { uri: string; edit: PhotoEdit; size: number }) {
+export function FilteredPhoto({
+  uri,
+  edit,
+  size,
+  outline = null,
+}: {
+  uri: string;
+  edit: PhotoEdit;
+  size: number;
+  outline?: FoodOutline | null;
+}) {
   const image = useImage(uri);
   if (!image) return null;
   return (
     <Canvas style={{ width: size, height: size }}>
       <Picture image={image} matrix={editMatrix(edit)} size={size} />
       <Vignette size={size} alpha={vignetteAlpha(edit)} />
+      <Doodle outline={outline} doodle={edit.doodle} size={size} />
     </Canvas>
+  );
+}
+
+/** Ổ khoá nhỏ trên mục Premium (vẫn bấm thử được, khi gửi mới cần Premium) */
+function LockBadge() {
+  return (
+    <View style={styles.lock}>
+      <Ionicons name="lock-closed" size={10} color="#FFFFFF" />
+    </View>
   );
 }
 
 const THUMB = 64;
 
+type Tab = 'filter' | 'adjust' | 'doodle';
+
 /**
- * Bảng chỉnh ảnh dưới ảnh vừa chụp: tab Bộ lọc (kèm độ mạnh) · tab Chỉnh sửa (các thanh kéo).
- * locked (chưa Premium): mọi thao tác gọi onLocked thay vì đổi ảnh.
+ * Bảng chỉnh ảnh dưới ảnh vừa chụp: Bộ lọc (kèm độ mạnh) · Chỉnh sửa (thanh kéo) · Vẽ (nét quanh món).
+ * Người dùng Free thử được mọi mục; mục Premium có ổ khoá, khi gửi ảnh mới hỏi mua.
+ * showPremium = false: ẩn hẳn các mục Premium (khi tắt lời mời mua).
  */
 export function PhotoEditPanel({
   uri,
   edit,
   onChange,
-  locked,
-  onLocked,
+  premium,
+  showPremium,
+  outlineStatus,
+  onNeedOutline,
 }: {
   uri: string;
   edit: PhotoEdit;
   onChange: (edit: PhotoEdit) => void;
-  locked: boolean;
-  onLocked: () => void;
+  premium: boolean;
+  showPremium: boolean;
+  outlineStatus: OutlineStatus;
+  onNeedOutline: () => void;
 }) {
   const image = useImage(uri);
-  const [tab, setTab] = useState<'filter' | 'adjust'>('filter');
+  const [tab, setTab] = useState<Tab>('filter');
   const [tool, setTool] = useState<AdjustKey>('brightness');
-  const current = ADJUST_TOOLS.find((t) => t.key === tool)!;
 
-  const guard = (fn: () => void) => () => (locked ? onLocked() : fn());
+  const visible = (item: { free?: boolean }) => premium || showPremium || !!item.free;
+  const locked = (item: { free?: boolean }) => !premium && !item.free;
+  const filters = PHOTO_FILTERS.filter(visible);
+  const tools = ADJUST_TOOLS.filter(visible);
+  const doodles = DOODLES.filter(visible);
+  const current = tools.find((t) => t.key === tool) ?? tools[0];
+
+  const tabs: [Tab, string][] = [
+    ['filter', 'Bộ lọc'],
+    ['adjust', 'Chỉnh sửa'],
+    ...(OUTLINE_SUPPORTED ? ([['doodle', 'Vẽ']] as [Tab, string][]) : []),
+  ];
+
+  const pickDoodle = (id: DoodleId) => {
+    onChange({ ...edit, doodle: id });
+    if (id !== 'none' && outlineStatus === 'idle') onNeedOutline();
+  };
 
   return (
     <View style={styles.panel}>
       <View style={styles.tabs}>
-        {(
-          [
-            ['filter', 'Bộ lọc'],
-            ['adjust', 'Chỉnh sửa'],
-          ] as const
-        ).map(([key, label]) => (
+        {tabs.map(([key, label]) => (
           <Pressable
             key={key}
             onPress={() => setTab(key)}
@@ -106,7 +164,6 @@ export function PhotoEditPanel({
             accessibilityRole="tab"
             accessibilityState={{ selected: tab === key }}
           >
-            {locked && <Ionicons name="lock-closed" size={11} color={colors.textMuted} />}
             <Text style={[styles.tabText, tab === key && styles.tabTextActive]}>{label}</Text>
           </Pressable>
         ))}
@@ -120,15 +177,13 @@ export function PhotoEditPanel({
             contentContainerStyle={styles.row}
             keyboardShouldPersistTaps="handled"
           >
-            {PHOTO_FILTERS.map((f) => {
+            {filters.map((f) => {
               const selected = f.id === edit.filterId;
               return (
                 <Pressable
                   key={f.id}
                   style={styles.item}
-                  onPress={
-                    f.matrix ? guard(() => onChange({ ...edit, filterId: f.id, strength: 100 })) : () => onChange({ ...edit, filterId: 'none' })
-                  }
+                  onPress={() => onChange({ ...edit, filterId: f.id, strength: 100 })}
                   accessibilityRole="button"
                   accessibilityState={{ selected }}
                   accessibilityLabel={`Bộ lọc ${f.name}`}
@@ -139,6 +194,7 @@ export function PhotoEditPanel({
                         <Picture image={image} matrix={f.matrix} size={THUMB} />
                       </Canvas>
                     )}
+                    {locked(f) && <LockBadge />}
                   </View>
                   <Text style={[styles.name, selected && styles.nameSelected]}>{f.name}</Text>
                 </Pressable>
@@ -154,6 +210,43 @@ export function PhotoEditPanel({
             />
           )}
         </>
+      ) : tab === 'adjust' ? (
+        <>
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.row}
+            keyboardShouldPersistTaps="handled"
+          >
+            {tools.map((t) => {
+              const selected = t.key === tool;
+              const changed = edit.adjust[t.key] !== 0;
+              return (
+                <Pressable
+                  key={t.key}
+                  style={styles.item}
+                  onPress={() => setTool(t.key)}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected }}
+                  accessibilityLabel={t.name}
+                >
+                  <View style={[styles.toolIcon, selected && styles.thumbSelected]}>
+                    <Ionicons name={t.icon as IconName} size={24} color={selected ? colors.accent : colors.text} />
+                    {changed && <View style={styles.changedDot} />}
+                    {locked(t) && <LockBadge />}
+                  </View>
+                  <Text style={[styles.name, selected && styles.nameSelected]}>{t.name}</Text>
+                </Pressable>
+              );
+            })}
+          </ScrollView>
+          <AdjustSlider
+            label={current.name}
+            value={edit.adjust[current.key]}
+            min={current.min}
+            onChange={(v) => onChange({ ...edit, adjust: { ...edit.adjust, [current.key]: v } })}
+          />
+        </>
       ) : (
         <>
           <ScrollView
@@ -162,34 +255,35 @@ export function PhotoEditPanel({
             contentContainerStyle={styles.row}
             keyboardShouldPersistTaps="handled"
           >
-            {ADJUST_TOOLS.map((t) => {
-              const selected = t.key === tool;
-              const changed = edit.adjust[t.key] !== 0;
+            {doodles.map((d) => {
+              const selected = d.id === edit.doodle;
               return (
                 <Pressable
-                  key={t.key}
+                  key={d.id}
                   style={styles.item}
-                  onPress={guard(() => setTool(t.key))}
+                  onPress={() => pickDoodle(d.id)}
                   accessibilityRole="button"
                   accessibilityState={{ selected }}
-                  accessibilityLabel={t.name}
+                  accessibilityLabel={d.name}
                 >
                   <View style={[styles.toolIcon, selected && styles.thumbSelected]}>
-                    <Ionicons name={t.icon as IconName} size={24} color={selected ? colors.accent : colors.text} />
-                    {changed && <View style={styles.changedDot} />}
+                    <Ionicons name={d.icon as IconName} size={24} color={selected ? colors.accent : colors.text} />
+                    {locked(d) && <LockBadge />}
                   </View>
-                  <Text style={[styles.name, selected && styles.nameSelected]}>{t.name}</Text>
+                  <Text style={[styles.name, selected && styles.nameSelected]}>{d.name}</Text>
                 </Pressable>
               );
             })}
           </ScrollView>
-          {!locked && (
-            <AdjustSlider
-              label={current.name}
-              value={edit.adjust[tool]}
-              min={current.min}
-              onChange={(v) => onChange({ ...edit, adjust: { ...edit.adjust, [tool]: v } })}
-            />
+          {edit.doodle !== 'none' && outlineStatus === 'loading' && (
+            <View style={styles.status}>
+              <ActivityIndicator color={colors.textMuted} />
+            </View>
+          )}
+          {edit.doodle !== 'none' && outlineStatus === 'none' && (
+            <View style={styles.status}>
+              <Text style={styles.statusText}>Không thấy món ăn</Text>
+            </View>
           )}
         </>
       )}
@@ -244,6 +338,19 @@ const styles = StyleSheet.create({
     borderRadius: 5,
     backgroundColor: colors.accent,
   },
+  lock: {
+    position: 'absolute',
+    right: 3,
+    bottom: 3,
+    width: 18,
+    height: 18,
+    borderRadius: 9,
+    backgroundColor: 'rgba(0,0,0,0.55)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  status: { minHeight: 44, alignItems: 'center', justifyContent: 'center' },
+  statusText: { color: colors.textMuted, fontSize: 13, fontWeight: '600' },
   name: { color: colors.textMuted, fontSize: 12, fontWeight: '600' },
   nameSelected: { color: colors.accent, fontWeight: '800' },
 });

@@ -4,7 +4,8 @@
  */
 export type ColorMatrix = number[];
 
-export type PhotoFilter = { id: string; name: string; matrix: ColorMatrix | null };
+/** free: người dùng Free cũng dùng được (còn lại xem thử được, khi gửi mới cần Premium) */
+export type PhotoFilter = { id: string; name: string; matrix: ColorMatrix | null; free?: boolean };
 
 const IDENTITY: ColorMatrix = [1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0];
 
@@ -57,15 +58,15 @@ function mix(m: ColorMatrix, amount: number): ColorMatrix {
 }
 
 export const PHOTO_FILTERS: PhotoFilter[] = [
-  { id: 'none', name: 'Gốc', matrix: null },
-  { id: 'ngon', name: 'Ngon', matrix: chain(saturation(1.25), temperature(0.05), contrast(1.08)) },
-  { id: 'tuoi', name: 'Tươi', matrix: chain(saturation(1.4), contrast(1.12)) },
+  { id: 'none', name: 'Gốc', matrix: null, free: true },
+  { id: 'ngon', name: 'Ngon', matrix: chain(saturation(1.25), temperature(0.05), contrast(1.08)), free: true },
+  { id: 'tuoi', name: 'Tươi', matrix: chain(saturation(1.4), contrast(1.12)), free: true },
   { id: 'am', name: 'Ấm', matrix: chain(temperature(0.09), saturation(1.08), brightness(0.02)) },
   { id: 'mat', name: 'Mát', matrix: chain(temperature(-0.07), contrast(1.05), brightness(0.02)) },
   { id: 'sang', name: 'Sáng', matrix: chain(brightness(0.07), contrast(0.94), saturation(1.06)) },
   { id: 'phim', name: 'Phim', matrix: chain(saturation(0.85), contrast(0.92), temperature(0.03), fade(0.07)) },
   { id: 'hoaico', name: 'Hoài cổ', matrix: chain(mix(SEPIA, 0.55), contrast(1.05), fade(0.05)) },
-  { id: 'dentrang', name: 'Đen trắng', matrix: chain(saturation(0), contrast(1.2)) },
+  { id: 'dentrang', name: 'Đen trắng', matrix: chain(saturation(0), contrast(1.2)), free: true },
 ];
 
 export function filterById(id: string) {
@@ -79,9 +80,9 @@ export type AdjustKey = 'brightness' | 'contrast' | 'saturation' | 'warmth' | 'f
 /** Mỗi giá trị -100…100 (Phai màu, Tối viền: 0…100) */
 export type Adjustments = Record<AdjustKey, number>;
 
-export const ADJUST_TOOLS: { key: AdjustKey; name: string; icon: string; min: number }[] = [
-  { key: 'brightness', name: 'Độ sáng', icon: 'sunny-outline', min: -100 },
-  { key: 'contrast', name: 'Tương phản', icon: 'contrast-outline', min: -100 },
+export const ADJUST_TOOLS: { key: AdjustKey; name: string; icon: string; min: number; free?: boolean }[] = [
+  { key: 'brightness', name: 'Độ sáng', icon: 'sunny-outline', min: -100, free: true },
+  { key: 'contrast', name: 'Tương phản', icon: 'contrast-outline', min: -100, free: true },
   { key: 'saturation', name: 'Bão hoà', icon: 'color-palette-outline', min: -100 },
   { key: 'warmth', name: 'Độ ấm', icon: 'thermometer-outline', min: -100 },
   { key: 'fade', name: 'Phai màu', icon: 'cloudy-outline', min: 0 },
@@ -97,10 +98,26 @@ export const NO_ADJUSTMENTS: Adjustments = {
   vignette: 0,
 };
 
-/** Toàn bộ chỉnh sửa của 1 ảnh: bộ lọc + độ mạnh (0–100) + các thanh chỉnh */
-export type PhotoEdit = { filterId: string; strength: number; adjust: Adjustments };
+// ---------- Vẽ quanh món ăn (cần tách nền: module food-mask, chỉ có ở bản build) ----------
 
-export const NO_EDIT: PhotoEdit = { filterId: 'none', strength: 100, adjust: NO_ADJUSTMENTS };
+export type DoodleId = 'none' | 'sticker' | 'pen' | 'dots' | 'hearts' | 'sparkles';
+
+export const DOODLES: { id: DoodleId; name: string; icon: string; free?: boolean }[] = [
+  { id: 'none', name: 'Không', icon: 'close-outline', free: true },
+  { id: 'sticker', name: 'Viền', icon: 'ellipse-outline', free: true },
+  { id: 'pen', name: 'Nét bút', icon: 'brush-outline' },
+  { id: 'dots', name: 'Chấm bi', icon: 'ellipsis-horizontal' },
+  { id: 'hearts', name: 'Tim', icon: 'heart-outline' },
+  { id: 'sparkles', name: 'Lấp lánh', icon: 'sparkles-outline' },
+];
+
+/** Đường viền quanh món: các điểm theo vòng, toạ độ 0–1 theo cạnh ảnh */
+export type FoodOutline = { x: number; y: number }[];
+
+/** Toàn bộ chỉnh sửa của 1 ảnh: bộ lọc + độ mạnh (0–100) + các thanh chỉnh + nét vẽ quanh món */
+export type PhotoEdit = { filterId: string; strength: number; adjust: Adjustments; doodle: DoodleId };
+
+export const NO_EDIT: PhotoEdit = { filterId: 'none', strength: 100, adjust: NO_ADJUSTMENTS, doodle: 'none' };
 
 /** Ma trận màu cuối cùng (null = không đổi màu). Tối viền vẽ riêng, không nằm trong ma trận. */
 export function editMatrix(edit: PhotoEdit): ColorMatrix | null {
@@ -122,5 +139,24 @@ export function vignetteAlpha(edit: PhotoEdit) {
 }
 
 export function isEdited(edit: PhotoEdit) {
-  return edit.filterId !== 'none' || Object.values(edit.adjust).some((v) => v !== 0);
+  return edit.filterId !== 'none' || edit.doodle !== 'none' || Object.values(edit.adjust).some((v) => v !== 0);
+}
+
+/** Ảnh đang dùng bộ lọc / thanh chỉnh / nét vẽ chỉ dành cho Premium? */
+export function usesPremium(edit: PhotoEdit) {
+  if (!filterById(edit.filterId).free) return true;
+  if (!DOODLES.find((d) => d.id === edit.doodle)?.free) return true;
+  return ADJUST_TOOLS.some((t) => !t.free && edit.adjust[t.key] !== 0);
+}
+
+/** Bỏ các hiệu ứng Premium, giữ phần miễn phí */
+export function withoutPremium(edit: PhotoEdit): PhotoEdit {
+  const adjust = { ...edit.adjust };
+  for (const t of ADJUST_TOOLS) if (!t.free) adjust[t.key] = 0;
+  return {
+    filterId: filterById(edit.filterId).free ? edit.filterId : 'none',
+    strength: edit.strength,
+    adjust,
+    doodle: DOODLES.find((d) => d.id === edit.doodle)?.free ? edit.doodle : 'none',
+  };
 }

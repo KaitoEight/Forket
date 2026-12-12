@@ -34,8 +34,13 @@ function pushSupported() {
   return true;
 }
 
-/** Xin quyền + lấy token + gửi lên server. Lỗi thì chỉ cảnh báo (push là tính năng thêm, không chặn app). */
-export async function registerForPush() {
+/**
+ * Lấy token + gửi lên server. Lỗi thì chỉ cảnh báo (push là tính năng thêm, không chặn app).
+ * ask = false (lúc mở app): chỉ đăng ký nếu đã có quyền, KHÔNG hỏi.
+ * ask = true: hỏi quyền, gọi đúng lúc người dùng thấy lợi ích (vừa gửi / nhận lời mời kết bạn, vừa đăng ảnh).
+ * iOS chỉ cho hỏi 1 lần: hỏi lúc vừa cài app thì dễ bị từ chối vĩnh viễn.
+ */
+export async function registerForPush(ask = false) {
   if (!pushSupported()) return;
   try {
     if (Platform.OS === 'android') {
@@ -45,7 +50,7 @@ export async function registerForPush() {
       });
     }
     let { status } = await Notifications.getPermissionsAsync();
-    if (status !== 'granted') ({ status } = await Notifications.requestPermissionsAsync());
+    if (status !== 'granted' && ask) ({ status } = await Notifications.requestPermissionsAsync());
     if (status !== 'granted') return;
 
     const projectId = Constants.expoConfig?.extra?.eas?.projectId ?? Constants.easConfig?.projectId;
@@ -63,6 +68,12 @@ export async function registerForPush() {
 }
 
 /** Đăng xuất → máy này không nhận push của tài khoản cũ nữa (gọi TRƯỚC khi đăng xuất) */
+/** Hỏi quyền thông báo vào lúc có lý do rõ ràng (đã có quyền / đã từ chối thì không làm phiền) */
+export function askPushAtGoodMoment() {
+  if (currentToken) return;
+  registerForPush(true);
+}
+
 export async function unregisterPush() {
   const token = currentToken;
   currentToken = null;
@@ -97,6 +108,7 @@ export function openFromPush(data: PushData | undefined) {
       return;
     case 'reaction':
     case 'comment':
+    case 'new_post':
       router.navigate('/feed');
       return;
     default:
