@@ -4,7 +4,7 @@ import { Image } from 'expo-image';
 import * as ImagePicker from 'expo-image-picker';
 import { router, useLocalSearchParams } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import {
   ActivityIndicator,
   FlatList,
@@ -16,6 +16,7 @@ import {
   StyleSheet,
   View,
 } from 'react-native';
+import Animated, { FadeIn } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Text, TextInput } from '@/components/AppText';
@@ -23,6 +24,7 @@ import { Avatar } from '@/components/Avatar';
 import { GroupAvatar } from '@/components/GroupAvatar';
 import { BillItemSheet } from '@/components/chat/BillItemSheet';
 import { BillMessageCard } from '@/components/chat/BillMessageCard';
+import { ChatWallpaper } from '@/components/chat/ChatWallpaper';
 import { PlaceMessageCard } from '@/components/chat/PlaceMessageCard';
 import { PlacePickerSheet } from '@/components/chat/PlacePickerSheet';
 import { WheelCreateDialog } from '@/components/chat/WheelCreateDialog';
@@ -54,6 +56,7 @@ import {
   subscribeToBillItems,
   subscribeToMessageUpdates,
   subscribeToMessages,
+  subscribeToReadReceipts,
   subscribeToVotes,
   updateBillItem,
   type BillItem,
@@ -140,7 +143,41 @@ function sameGroup(a: Message | undefined, b: Message | undefined) {
   return Math.abs(new Date(a.created_at).getTime() - new Date(b.created_at).getTime()) < GROUP_GAP_MS;
 }
 
+/** Tin chữ / ảnh có bong bóng: nối góc với tin liền kề trong cụm (thẻ quán, bảng tiền, emoji to thì không) */
+function hasBubble(m: Message | undefined) {
+  if (!m || (m.kind !== 'text' && m.kind !== 'image')) return false;
+  return !!m.image_url || !isBigEmoji(m.body);
+}
+
+const sameDay = (a: Message, b: Message) =>
+  new Date(a.created_at).toDateString() === new Date(b.created_at).toDateString();
+
+/** Tin mới (vừa gửi / vừa nhận) hiện dần lên; tin tải sẵn lúc mở thì không */
+const FRESH_MS = 1500;
+function markFresh(setFresh: Dispatch<SetStateAction<ReadonlySet<string>>>, id: string) {
+  setFresh((prev) => new Set(prev).add(id));
+  setTimeout(() => {
+    setFresh((prev) => {
+      const next = new Set(prev);
+      next.delete(id);
+      return next;
+    });
+  }, FRESH_MS);
+}
+
+/** Bo góc kiểu cụm: góc phía người gửi nhỏ lại ở chỗ 2 bong bóng nối nhau */
+const R = 20;
+const R_JOIN = 6;
+function corners(mine: boolean, joinAbove: boolean, joinBelow: boolean) {
+  return mine
+    ? { borderTopRightRadius: joinAbove ? R_JOIN : R, borderBottomRightRadius: joinBelow ? R_JOIN : R }
+    : { borderTopLeftRadius: joinAbove ? R_JOIN : R, borderBottomLeftRadius: joinBelow ? R_JOIN : R };
+}
+
 type Person = ConversationInfo['members'][number]['profile'];
+
+/** Trạng thái tin mới nhất của mình: đã gửi / đã xem (1-1) hoặc những ai đã xem (nhóm) */
+type SeenState = { seen: false } | { seen: true; readers: Person[] };
 
 export default function ChatScreen() {
   const { id: conversationId } = useLocalSearchParams<{ id: string }>();
@@ -174,6 +211,14 @@ export default function ChatScreen() {
   const [wheels, setWheels] = useState<{ games: WheelGame[]; entries: WheelEntry[] }>({ games: [], entries: [] });
   const [wheelOpenMsg, setWheelOpenMsg] = useState<string | null>(null);
   const [wheelCreate, setWheelCreate] = useState<WheelMode | null>(null);
+  // "Đã xem": lần cuối mỗi thành viên mở cuộc trò chuyện (cập nhật realtime)
+  const [readAt, setReadAt] = useState<Record<string, string>>({});
+  // Đang gõ → thu gọn nút ảnh / camera / thêm cho ô nhập rộng hơn; bấm mũi tên để hiện lại
+  const [toolsOpen, setToolsOpen] = useState(false);
+  // Tin vừa gửi / vừa nhận → hiện dần lên
+  const [freshIds, setFreshIds] = useState<ReadonlySet<string>>(() => new Set());
+  // Lúc vừa gửi xong: chặn chạm đúp vào nút 😋 (nút gửi đổi thành 😋 ngay sau khi gửi)
+  const lastSendAt = useRef(0);
   // Bản mới nhất của danh sách tin (dùng trong callback realtime)
   const messagesRef = useRef<Message[]>([]);
   const memberIds = useRef(new Set<string>());
@@ -259,9 +304,25 @@ export default function ChatScreen() {
         .catch((e) => console.warn('Không tải được vòng quay:', e?.message ?? e));
     };
 
+    // Giữ mốc đọc mới nhất của từng người (bản tải về và bản realtime có thể đến lệch thứ tự)
+    const mergeReads = (entries: [string, string | undefined][]) =>
+      setReadAt((prev) => {
+        let next = prev;
+        for (const [uid, at] of entries) {
+          if (!at || (prev[uid] && Date.parse(prev[uid]) >= Date.parse(at))) continue;
+          if (next === prev) next = { ...prev };
+          next[uid] = at;
+        }
+        return next;
+      });
+
     const loadInfo = () =>
       fetchConversationInfo(conversationId)
-        .then((data) => !cancelled && setInfo(data))
+        .then((data) => {
+          if (cancelled) return;
+          setInfo(data);
+          if (data) mergeReads(data.members.map((m) => [m.user_id, m.last_read_at]));
+        })
         .catch((e) => console.warn('Không tải được cuộc trò chuyện:', e?.message ?? e))
         .finally(() => !cancelled && setInfoLoaded(true));
     loadInfo();
@@ -284,6 +345,7 @@ export default function ChatScreen() {
       fetchMessageById(messageId)
         .then((m) => {
           if (!m || cancelled) return;
+          markFresh(setFreshIds, m.id);
           setMessages((prev) => (prev.some((x) => x.id === m.id) ? prev : [m, ...prev]));
           if (m.kind === 'bill') loadBills([m, ...messagesRef.current]);
           if (m.kind === 'wheel') loadWheels([m, ...messagesRef.current]);
@@ -319,8 +381,12 @@ export default function ChatScreen() {
     // Có người thêm món / bắt đầu / quay → tải lại các vòng quay trong cuộc trò chuyện này
     const unsubWheels = subscribeToWheels(() => loadWheels(messagesRef.current));
 
+    // Người khác mở cuộc trò chuyện → "Đã xem" ngay
+    const unsubReads = subscribeToReadReceipts(conversationId, (uid, at) => mergeReads([[uid, at]]));
+
     return () => {
       cancelled = true;
+      unsubReads();
       unsubMessages();
       unsubVotes();
       unsubBills();
@@ -331,7 +397,14 @@ export default function ChatScreen() {
   }, [conversationId, meId]);
 
   const append = (m: Message | null) => {
-    if (m) setMessages((prev) => (prev.some((x) => x.id === m.id) ? prev : [m, ...prev]));
+    if (!m) return;
+    markFresh(setFreshIds, m.id);
+    setMessages((prev) => (prev.some((x) => x.id === m.id) ? prev : [m, ...prev]));
+  };
+
+  const changeText = (value: string) => {
+    setText(value);
+    if (!value) setToolsOpen(false);
   };
 
   const send = async () => {
@@ -345,8 +418,22 @@ export default function ChatScreen() {
         : [];
       const all = !!info?.is_group && /(^|\s)@all(\s|$)/.test(body);
       append(await sendMessage(conversationId, body, null, { userIds, all }));
-      setText('');
+      changeText('');
       setMentionPicks([]);
+    } catch (e: any) {
+      appAlert('Không gửi được', e?.message ?? String(e));
+    } finally {
+      lastSendAt.current = Date.now();
+      setSending(false);
+    }
+  };
+
+  /** Gửi nhanh 1 emoji (nút 😋 khi ô nhập trống, nút "Vẫy tay") */
+  const sendQuick = async (emoji: string) => {
+    if (!conversationId || sending || Date.now() - lastSendAt.current < 800) return;
+    setSending(true);
+    try {
+      append(await sendMessage(conversationId, emoji));
     } catch (e: any) {
       appAlert('Không gửi được', e?.message ?? String(e));
     } finally {
@@ -376,7 +463,7 @@ export default function ChatScreen() {
       setUploading(true);
       // Chữ đang gõ dở sẽ gửi kèm làm chú thích cho ảnh
       append(await sendImageMessage(conversationId, asset, text));
-      setText('');
+      changeText('');
     } catch (e: any) {
       appAlert('Không gửi được ảnh', e?.message ?? String(e));
     } finally {
@@ -552,6 +639,19 @@ export default function ChatScreen() {
 
   const canSend = !!text.trim() && !sending;
   const removed = infoLoaded && !info;
+  // Đang gõ thì thu gọn 3 nút công cụ thành 1 mũi tên
+  const toolsCollapsed = !!text && !toolsOpen;
+
+  // Tin mới nhất là của mình → "Đã gửi" / "Đã xem" ngay dưới tin đó
+  const newest = messages[0];
+  let seenState: SeenState | null = null;
+  if (newest && newest.sender_id === meId && info) {
+    const sentAt = Date.parse(newest.created_at);
+    const readers = info.members
+      .filter((m) => m.user_id !== meId && readAt[m.user_id] && Date.parse(readAt[m.user_id]) >= sentAt)
+      .map((m) => m.profile);
+    seenState = readers.length > 0 ? { seen: true, readers } : { seen: false };
+  }
 
   return (
     <KeyboardAvoidingView style={styles.screen} behavior="padding">
@@ -570,95 +670,131 @@ export default function ChatScreen() {
                 {title}
               </Text>
               <Text style={styles.headerSub} numberOfLines={1}>
-                {info.is_group ? `${info.members.length} thành viên · Xem nhóm` : `@${other?.username ?? ''}`}
+                {info.is_group ? `${info.members.length} thành viên` : `@${other?.username ?? ''}`}
               </Text>
             </View>
           </Pressable>
         ) : (
           <View style={styles.flex} />
         )}
+        {info && (info.is_group || other) && (
+          <IconButton
+            icon="information-circle-outline"
+            label={info.is_group ? 'Thông tin nhóm' : 'Trang cá nhân'}
+            onPress={openHeader}
+          />
+        )}
       </View>
 
-      {loading ? (
-        <ActivityIndicator color={colors.accent} style={styles.flex} />
-      ) : removed ? (
-        <View style={styles.emptyWrap}>
-          <Text style={styles.emptyText}>Bạn không còn ở trong cuộc trò chuyện này.</Text>
-        </View>
-      ) : messages.length === 0 && !uploading ? (
-        <Pressable
-          style={styles.emptyWrap}
-          onPress={() => {
-            Keyboard.dismiss();
-            setEmojiOpen(false);
-          }}
-        >
-          <EmptyArt icon="restaurant-outline" tone="caramel" />
-          <Text style={styles.emptyText}>
-            {info?.is_group
-              ? 'Chưa có tin nhắn'
-              : `Rủ ${title || 'bạn ấy'} đi ăn nhé`}
-          </Text>
-        </Pressable>
-      ) : (
-        <FlatList
-          data={messages}
-          inverted
-          keyExtractor={(m) => m.id}
-          contentContainerStyle={styles.list}
-          keyboardShouldPersistTaps="handled"
-          onScrollBeginDrag={() => setEmojiOpen(false)}
-          ListHeaderComponent={
-            uploading ? (
-              <View style={[styles.bubbleWrap, styles.right]}>
-                <View style={[styles.photoMsg, styles.uploading]}>
-                  <ActivityIndicator color={colors.accent} />
-                  <Text style={styles.uploadingText}>Đang gửi ảnh…</Text>
-                </View>
-              </View>
-            ) : undefined
-          }
-          renderItem={({ item, index }) => {
-            const mine = item.sender_id === meId;
-            // Danh sách đảo ngược: tin gửi trước đó nằm ở index + 1, tin gửi sau ở index - 1
-            const older = messages[index + 1];
-            const newer = messages[index - 1];
-            const newDay = !older || new Date(older.created_at).toDateString() !== new Date(item.created_at).toDateString();
-            const groupedWithOlder = !newDay && sameGroup(older, item);
-            const showSender = !!info?.is_group && !mine && !groupedWithOlder;
-            return (
-              <View style={groupedWithOlder ? styles.itemTight : styles.item}>
-                {newDay && (
-                  <View style={styles.daySep}>
-                    <Text style={styles.daySepText}>{dayLabel(item.created_at)}</Text>
+      <View style={styles.body}>
+        <ChatWallpaper />
+        {loading ? (
+          <ActivityIndicator color={colors.accent} style={styles.flex} />
+        ) : removed ? (
+          <View style={styles.emptyWrap}>
+            <Text style={styles.emptyText}>Bạn không còn ở trong cuộc trò chuyện này.</Text>
+          </View>
+        ) : messages.length === 0 && !uploading ? (
+          <Pressable
+            style={styles.emptyWrap}
+            onPress={() => {
+              Keyboard.dismiss();
+              setEmojiOpen(false);
+            }}
+          >
+            <EmptyArt icon="restaurant-outline" tone="caramel" />
+            <Text style={styles.emptyText}>
+              {info?.is_group ? 'Chưa có tin nhắn' : `Rủ ${title || 'bạn ấy'} đi ăn nhé`}
+            </Text>
+            <View style={styles.starters}>
+              <Pressable
+                accessibilityRole="button"
+                style={({ pressed }) => [styles.starter, pressed && styles.starterPressed]}
+                onPress={() => sendQuick('👋')}
+                disabled={sending}
+              >
+                <Text style={styles.starterEmoji}>👋</Text>
+                <Text style={styles.starterText}>Vẫy tay</Text>
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                style={({ pressed }) => [styles.starter, pressed && styles.starterPressed]}
+                onPress={() => setPlaceOpen(true)}
+              >
+                <Ionicons name="restaurant" size={16} color={colors.accentText} />
+                <Text style={styles.starterText}>Rủ đi ăn</Text>
+              </Pressable>
+            </View>
+          </Pressable>
+        ) : (
+          <FlatList
+            data={messages}
+            inverted
+            keyExtractor={(m) => m.id}
+            contentContainerStyle={styles.list}
+            keyboardShouldPersistTaps="handled"
+            onScrollBeginDrag={() => setEmojiOpen(false)}
+            ListHeaderComponent={
+              uploading ? (
+                <View style={[styles.msgRow, styles.rowMine, styles.item]}>
+                  <View style={[styles.photoMsg, styles.uploading]}>
+                    <ActivityIndicator color={colors.accent} />
+                    <Text style={styles.uploadingText}>Đang gửi ảnh…</Text>
                   </View>
-                )}
-              <Bubble
-                showTime={!sameGroup(item, newer)}
-                message={item}
-                mine={mine}
-                meId={meId}
-                sender={showSender ? (people.get(item.sender_id) ?? item.sender) : null}
-                votes={votes.filter((v) => v.message_id === item.id)}
-                people={people}
-                billItems={item.kind === 'bill' ? billItems.filter((b) => b.message_id === item.id) : []}
-                wheelGame={item.kind === 'wheel' ? wheels.games.find((g) => g.message_id === item.id) : undefined}
-                wheelEntries={wheels.entries}
-                onWheelOpen={() => setWheelOpenMsg(item.id)}
-                mentionNames={mentionNames}
-                onOpenImage={setViewer}
-                onVote={(choice) => vote(item.id, choice)}
-                onBillAdd={() => setBillSheet({ messageId: item.id })}
-                onBillEdit={(bi) => setBillSheet({ messageId: item.id, item: bi })}
-                onBillTogglePaid={toggleBillPaid}
-                onBillRename={() => startRenameBill(item)}
-                onLongPress={() => openMessageMenu(item, mine)}
-              />
-              </View>
-            );
-          }}
-        />
-      )}
+                </View>
+              ) : undefined
+            }
+            renderItem={({ item, index }) => {
+              const mine = item.sender_id === meId;
+              // Danh sách đảo ngược: tin gửi trước đó nằm ở index + 1, tin gửi sau ở index - 1
+              const older = messages[index + 1];
+              const newer = messages[index - 1];
+              const newDay = !older || !sameDay(older, item);
+              const withOlder = !newDay && sameGroup(older, item);
+              const withNewer = !!newer && sameDay(item, newer) && sameGroup(item, newer);
+              return (
+                <Animated.View
+                  entering={freshIds.has(item.id) ? FadeIn.duration(220) : undefined}
+                  style={withOlder ? styles.itemTight : styles.item}
+                >
+                  {newDay && (
+                    <View style={styles.daySep}>
+                      <Text style={styles.daySepText}>{dayLabel(item.created_at)}</Text>
+                    </View>
+                  )}
+                  <Bubble
+                    message={item}
+                    mine={mine}
+                    meId={meId}
+                    sender={mine ? null : (people.get(item.sender_id) ?? item.sender)}
+                    showName={!!info?.is_group && !mine && !withOlder}
+                    showAvatar={!mine && !withNewer}
+                    showTime={!withNewer}
+                    joinAbove={withOlder && hasBubble(older) && hasBubble(item)}
+                    joinBelow={withNewer && hasBubble(item) && hasBubble(newer)}
+                    seen={index === 0 ? seenState : null}
+                    isGroup={!!info?.is_group}
+                    votes={votes.filter((v) => v.message_id === item.id)}
+                    people={people}
+                    billItems={item.kind === 'bill' ? billItems.filter((b) => b.message_id === item.id) : []}
+                    wheelGame={item.kind === 'wheel' ? wheels.games.find((g) => g.message_id === item.id) : undefined}
+                    wheelEntries={wheels.entries}
+                    onWheelOpen={() => setWheelOpenMsg(item.id)}
+                    mentionNames={mentionNames}
+                    onOpenImage={setViewer}
+                    onVote={(choice) => vote(item.id, choice)}
+                    onBillAdd={() => setBillSheet({ messageId: item.id })}
+                    onBillEdit={(bi) => setBillSheet({ messageId: item.id, item: bi })}
+                    onBillTogglePaid={toggleBillPaid}
+                    onBillRename={() => startRenameBill(item)}
+                    onLongPress={() => openMessageMenu(item, mine)}
+                  />
+                </Animated.View>
+              );
+            }}
+          />
+        )}
+      </View>
 
       {!removed && mentionOptions.length > 0 && (
         <View style={styles.mentionPanel}>
@@ -686,33 +822,51 @@ export default function ChatScreen() {
 
       {!removed && (
         <View style={[styles.inputBar, { paddingBottom: emojiOpen || keyboard.visible ? 8 : insets.bottom + 8 }]}>
-          <Pressable
-            accessibilityLabel="Gửi ảnh từ thư viện"
-            hitSlop={6}
-            style={styles.toolBtn}
-            onPress={() => sendPhoto('library')}
-            disabled={uploading}
-          >
-            <Ionicons name="image" size={24} color={uploading ? colors.textMuted : colors.accent} />
-          </Pressable>
-          <Pressable
-            accessibilityLabel="Chụp ảnh gửi"
-            hitSlop={6}
-            style={styles.toolBtn}
-            onPress={() => sendPhoto('camera')}
-            disabled={uploading}
-          >
-            <Ionicons name="camera" size={24} color={uploading ? colors.textMuted : colors.accent} />
-          </Pressable>
-          <Pressable accessibilityLabel="Gửi thêm: quán, bảng tính tiền" hitSlop={6} style={styles.toolBtn} onPress={openAddMenu}>
-            <Ionicons name="add-circle" size={27} color={colors.caramel} />
-          </Pressable>
+          {toolsCollapsed ? (
+            <Pressable
+              accessibilityLabel="Hiện nút gửi ảnh, quán"
+              hitSlop={6}
+              style={styles.toolBtn}
+              onPress={() => setToolsOpen(true)}
+            >
+              <Ionicons name="chevron-forward-circle" size={28} color={colors.accent} />
+            </Pressable>
+          ) : (
+            <>
+              <Pressable
+                accessibilityLabel="Gửi ảnh từ thư viện"
+                hitSlop={6}
+                style={styles.toolBtn}
+                onPress={() => sendPhoto('library')}
+                disabled={uploading}
+              >
+                <Ionicons name="image" size={24} color={uploading ? colors.textMuted : colors.accent} />
+              </Pressable>
+              <Pressable
+                accessibilityLabel="Chụp ảnh gửi"
+                hitSlop={6}
+                style={styles.toolBtn}
+                onPress={() => sendPhoto('camera')}
+                disabled={uploading}
+              >
+                <Ionicons name="camera" size={24} color={uploading ? colors.textMuted : colors.accent} />
+              </Pressable>
+              <Pressable
+                accessibilityLabel="Gửi thêm: quán, bảng tính tiền"
+                hitSlop={6}
+                style={styles.toolBtn}
+                onPress={openAddMenu}
+              >
+                <Ionicons name="add-circle" size={27} color={colors.caramel} />
+              </Pressable>
+            </>
+          )}
 
           <View style={styles.inputWrap}>
             <TextInput
               style={styles.input}
               value={text}
-              onChangeText={setText}
+              onChangeText={changeText}
               onFocus={() => setEmojiOpen(false)}
               placeholder="Nhắn tin…"
               placeholderTextColor={colors.textMuted}
@@ -728,18 +882,24 @@ export default function ChatScreen() {
             </Pressable>
           </View>
 
-          <Pressable
-            accessibilityLabel="Gửi"
-            style={[styles.sendBtn, !canSend && styles.sendBtnIdle]}
-            onPress={send}
-            disabled={!canSend}
-          >
-            {sending ? (
-              <ActivityIndicator size="small" color={colors.onAccent} />
-            ) : (
-              <Ionicons name="send" size={18} color={canSend ? colors.onAccent : colors.textMuted} />
-            )}
-          </Pressable>
+          {canSend || sending ? (
+            <Pressable accessibilityLabel="Gửi" style={styles.sendBtn} onPress={send} disabled={!canSend}>
+              {sending ? (
+                <ActivityIndicator size="small" color={colors.onAccent} />
+              ) : (
+                <Ionicons name="send" size={18} color={colors.onAccent} />
+              )}
+            </Pressable>
+          ) : (
+            // Ô nhập trống → gửi nhanh "ngon" 😋
+            <Pressable
+              accessibilityLabel="Gửi 😋"
+              style={({ pressed }) => [styles.quickBtn, pressed && styles.quickBtnPressed]}
+              onPress={() => sendQuick('😋')}
+            >
+              <Text style={styles.quickEmoji}>😋</Text>
+            </Pressable>
+          )}
         </View>
       )}
 
@@ -910,12 +1070,52 @@ function renderWithMentions(body: string, names: string[], mine: boolean) {
   );
 }
 
+/** Dưới tin mới nhất của mình: "Đã gửi" → "Đã xem" (1-1) / avatar những người đã xem (nhóm) */
+function SeenRow({ state, isGroup }: { state: SeenState; isGroup: boolean }) {
+  if (!state.seen) {
+    return (
+      <View style={styles.seenRow}>
+        <Ionicons name="checkmark" size={14} color={colors.textMuted} />
+        <Text style={styles.seenText}>Đã gửi</Text>
+      </View>
+    );
+  }
+  if (!isGroup) {
+    return (
+      <View style={styles.seenRow}>
+        <Ionicons name="checkmark-done" size={14} color={colors.accentText} />
+        <Text style={[styles.seenText, styles.seenTextOn]}>Đã xem</Text>
+      </View>
+    );
+  }
+  const shown = state.readers.slice(0, 5);
+  const more = state.readers.length - shown.length;
+  return (
+    <View
+      style={styles.seenRow}
+      accessible
+      accessibilityLabel={`Đã xem: ${state.readers.map((p) => p.display_name).join(', ')}`}
+    >
+      {shown.map((p) => (
+        <Avatar key={p.id} name={p.display_name} seed={p.username} uri={p.avatar_url} size={16} />
+      ))}
+      {more > 0 && <Text style={styles.seenText}>+{more}</Text>}
+    </View>
+  );
+}
+
 function Bubble({
-  showTime,
   message,
   mine,
   meId,
   sender,
+  showName,
+  showAvatar,
+  showTime,
+  joinAbove,
+  joinBelow,
+  seen,
+  isGroup,
   votes,
   people,
   billItems,
@@ -931,13 +1131,23 @@ function Bubble({
   onBillRename,
   onLongPress,
 }: {
-  /** Chỉ hiện giờ ở tin cuối của mỗi cụm */
-  showTime: boolean;
   message: Message;
   mine: boolean;
   meId: string | undefined;
-  /** Hiện tên người gửi (chat nhóm, tin đầu của 1 lượt) */
+  /** Người gửi (tin của người khác) */
   sender: Person | null;
+  /** Tên người gửi phía trên tin đầu của 1 cụm (chat nhóm) */
+  showName: boolean;
+  /** Avatar cạnh tin cuối của 1 cụm */
+  showAvatar: boolean;
+  /** Giờ ở tin cuối của mỗi cụm */
+  showTime: boolean;
+  /** Nối liền với bong bóng phía trên / phía dưới (cùng cụm) → bo góc nhỏ lại */
+  joinAbove: boolean;
+  joinBelow: boolean;
+  /** Chỉ có ở tin mới nhất nếu là tin của mình */
+  seen: SeenState | null;
+  isGroup: boolean;
   votes: Vote[];
   people: Map<string, Person>;
   billItems: BillItem[];
@@ -959,90 +1169,131 @@ function Bubble({
   const isWheel = message.kind === 'wheel';
   const isCard = isBill || isWheel || message.kind === 'place' || message.kind === 'invite';
   const bigEmoji = !message.image_url && !isCard && isBigEmoji(message.body);
+  const textBubble = !isCard && !bigEmoji && !!message.body;
+  const time = clock(message.created_at);
+  // Giờ nằm gọn trong bong bóng chữ; thẻ / ảnh không chú thích / emoji to thì giờ nằm bên dưới
+  const timeInside = showTime && textBubble;
+  const timeBelow = showTime && !textBubble;
 
   return (
-    <View style={[styles.bubbleWrap, mine ? styles.right : styles.left, isCard && styles.cardWrap]}>
-      {sender && (
-        <View style={styles.senderRow}>
-          <Avatar name={sender.display_name} seed={sender.username} uri={sender.avatar_url} size={18} />
-          <Text style={styles.senderName}>{sender.display_name}</Text>
-        </View>
-      )}
-
-      {message.post_id && (
-        <View style={[styles.replyTo, mine ? styles.right : styles.left]}>
-          <Text style={styles.replyLabel}>{mine ? 'Bạn đã trả lời ảnh' : 'Đã trả lời ảnh'}</Text>
-          {replyPhoto && message.post ? (
-            <Pressable onPress={() => onOpenImage(message.post!.image_url)}>
-              <Image source={{ uri: replyPhoto }} style={styles.replyPhoto} contentFit="cover" />
-            </Pressable>
-          ) : (
-            <View style={[styles.replyPhoto, styles.replyGone]}>
-              <Ionicons name="image-outline" size={20} color={colors.textMuted} />
-            </View>
+    <View
+      style={[
+        styles.msgRow,
+        mine ? styles.rowMine : styles.rowTheirs,
+        isCard ? styles.rowCard : mine ? styles.rowBubbleMine : styles.rowBubbleTheirs,
+      ]}
+    >
+      {!mine && (
+        <View style={styles.avatarSlot}>
+          {showAvatar && sender && (
+            <Avatar name={sender.display_name} seed={sender.username} uri={sender.avatar_url} size={28} />
           )}
         </View>
       )}
 
-      {isWheel ? (
-        <WheelMessageCard
-          title={message.body}
-          game={wheelGame}
-          entries={wheelGame ? wheelEntries.filter((e) => e.game_id === wheelGame.id) : []}
-          mine={mine}
-          meId={meId}
-          onOpen={onWheelOpen}
-        />
-      ) : isBill ? (
-        <BillMessageCard
-          title={message.body}
-          items={billItems}
-          mine={mine}
-          meId={meId}
-          isBillOwner={mine}
-          onAdd={onBillAdd}
-          onEdit={onBillEdit}
-          onTogglePaid={onBillTogglePaid}
-          onRename={onBillRename}
-        />
-      ) : isCard ? (
-        <PlaceMessageCard
-          kind={message.kind as 'place' | 'invite'}
-          place={message.place}
-          note={message.body}
-          mine={mine}
-          meId={meId}
-          votes={votes}
-          people={people}
-          inviteAt={message.invite_at ?? null}
-          onVote={onVote}
-        />
-      ) : (
-        <>
-          {message.image_url && (
-            <Pressable onPress={() => onOpenImage(message.image_url!)} onLongPress={onLongPress}>
-              <Image source={{ uri: message.image_url }} style={styles.photoMsg} contentFit="cover" transition={150} />
-            </Pressable>
-          )}
+      <View style={[styles.msgCol, mine ? styles.colMine : styles.colTheirs]}>
+        {showName && sender && (
+          <Text style={styles.senderName} numberOfLines={1}>
+            {sender.display_name}
+          </Text>
+        )}
 
-          {bigEmoji ? (
-            <Text style={styles.bigEmoji} onLongPress={onLongPress}>
-              {message.body}
-            </Text>
-          ) : message.body ? (
-            <Pressable
-              style={[styles.bubble, mine ? styles.bubbleMine : styles.bubbleTheirs]}
-              onLongPress={onLongPress}
-            >
-              <Text style={[styles.bubbleText, mine && styles.bubbleTextMine]}>
-                {renderWithMentions(message.body, mentionNames, mine)}
+        {message.post_id && (
+          <View style={[styles.replyTo, mine ? styles.right : styles.left]}>
+            <Text style={styles.replyLabel}>{mine ? 'Bạn đã trả lời ảnh' : 'Đã trả lời ảnh'}</Text>
+            {replyPhoto && message.post ? (
+              <Pressable onPress={() => onOpenImage(message.post!.image_url)}>
+                <Image source={{ uri: replyPhoto }} style={styles.replyPhoto} contentFit="cover" />
+              </Pressable>
+            ) : (
+              <View style={[styles.replyPhoto, styles.replyGone]}>
+                <Ionicons name="image-outline" size={20} color={colors.textMuted} />
+              </View>
+            )}
+          </View>
+        )}
+
+        {isWheel ? (
+          <WheelMessageCard
+            title={message.body}
+            game={wheelGame}
+            entries={wheelGame ? wheelEntries.filter((e) => e.game_id === wheelGame.id) : []}
+            mine={mine}
+            meId={meId}
+            onOpen={onWheelOpen}
+          />
+        ) : isBill ? (
+          <BillMessageCard
+            title={message.body}
+            items={billItems}
+            mine={mine}
+            meId={meId}
+            isBillOwner={mine}
+            onAdd={onBillAdd}
+            onEdit={onBillEdit}
+            onTogglePaid={onBillTogglePaid}
+            onRename={onBillRename}
+          />
+        ) : isCard ? (
+          <PlaceMessageCard
+            kind={message.kind as 'place' | 'invite'}
+            place={message.place}
+            note={message.body}
+            mine={mine}
+            meId={meId}
+            votes={votes}
+            people={people}
+            inviteAt={message.invite_at ?? null}
+            onVote={onVote}
+          />
+        ) : (
+          <>
+            {message.image_url && (
+              <Pressable
+                accessibilityRole="imagebutton"
+                accessibilityLabel="Xem ảnh"
+                onPress={() => onOpenImage(message.image_url!)}
+                onLongPress={onLongPress}
+              >
+                <Image
+                  source={{ uri: message.image_url }}
+                  // Ảnh có chú thích → nối liền với bong bóng chữ bên dưới
+                  style={[styles.photoMsg, corners(mine, joinAbove, joinBelow || textBubble)]}
+                  contentFit="cover"
+                  transition={150}
+                />
+              </Pressable>
+            )}
+
+            {bigEmoji ? (
+              <Text style={styles.bigEmoji} onLongPress={onLongPress}>
+                {message.body}
               </Text>
-            </Pressable>
-          ) : null}
-        </>
-      )}
+            ) : message.body ? (
+              <Pressable
+                style={[
+                  styles.bubble,
+                  mine ? styles.bubbleMine : styles.bubbleTheirs,
+                  corners(mine, joinAbove || !!message.image_url, joinBelow),
+                ]}
+                onLongPress={onLongPress}
+                accessibilityLabel={showTime ? `${message.body}, ${time}` : message.body}
+              >
+                <Text style={[styles.bubbleText, mine && styles.bubbleTextMine]}>
+                  {renderWithMentions(message.body, mentionNames, mine)}
+                  {/* Chừa chỗ ở cuối dòng cuối cho giờ (giờ thật nằm đè ở góc dưới) */}
+                  {/* Dấu cách thường ở đầu: thiếu chỗ thì chỉ giờ xuống dòng, không kéo theo chữ cuối */}
+                  {timeInside && <Text style={styles.timeSpacer}>{`   ${time}`}</Text>}
+                </Text>
+                {timeInside && <Text style={[styles.timeInside, mine && styles.timeInsideMine]}>{time}</Text>}
+              </Pressable>
+            ) : null}
+          </>
+        )}
 
-      {showTime && <Text style={styles.time}>{clock(message.created_at)}</Text>}
+        {timeBelow && <Text style={styles.time}>{time}</Text>}
+        {seen && <SeenRow state={seen} isGroup={isGroup} />}
+      </View>
     </View>
   );
 }
@@ -1062,7 +1313,8 @@ const styles = StyleSheet.create({
     backgroundColor: colors.bg,
   },
   headerUser: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 10 },
-  cardWrap: { maxWidth: '92%' },
+  // Vùng tin nhắn: nền hoạ tiết nằm dưới danh sách
+  body: { flex: 1 },
   mention: { color: colors.accent, fontWeight: '800' },
   mentionMine: { color: colors.caramelSoft, fontWeight: '800' },
   mentionPanel: {
@@ -1118,13 +1370,12 @@ const styles = StyleSheet.create({
   },
   billPrimaryText: { color: colors.onAccent, fontWeight: '800', fontSize: 15 },
   billDim: { opacity: 0.6 },
-  senderRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginLeft: 2 },
-  senderName: { color: colors.textMuted, fontSize: 12, fontWeight: '700' },
+  senderName: { color: colors.textMuted, fontSize: 12, fontWeight: '700', marginLeft: 12, marginBottom: 2 },
   headerName: { color: colors.text, fontWeight: '800', fontSize: 16 },
   headerSub: { color: colors.textMuted, fontSize: 12 },
   list: { paddingHorizontal: 16, paddingVertical: 12, flexGrow: 1 },
-  item: { marginTop: 14 },
-  itemTight: { marginTop: 3 },
+  item: { marginTop: 12 },
+  itemTight: { marginTop: 2 },
   daySep: { alignSelf: 'center', marginTop: 6, marginBottom: 12 },
   daySepText: {
     color: colors.textMuted,
@@ -1138,28 +1389,56 @@ const styles = StyleSheet.create({
   },
   emptyWrap: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 32, gap: 10 },
   emptyText: { color: colors.textMuted, textAlign: 'center', fontSize: 15, lineHeight: 22 },
-  bubbleWrap: { maxWidth: '80%', gap: 4 },
+  // 1 tin = [avatar] + cột nội dung; avatar chỉ hiện ở tin cuối của cụm nhưng luôn chừa chỗ để các tin thẳng hàng
+  msgRow: { flexDirection: 'row', alignItems: 'flex-end', gap: 8 },
+  rowMine: { alignSelf: 'flex-end' },
+  rowTheirs: { alignSelf: 'flex-start' },
+  rowBubbleMine: { maxWidth: '80%' },
+  rowBubbleTheirs: { maxWidth: '86%' },
+  rowCard: { maxWidth: '94%' },
+  avatarSlot: { width: 28 },
+  msgCol: { flexShrink: 1, gap: 2 },
+  colMine: { alignItems: 'flex-end' },
+  colTheirs: { alignItems: 'flex-start' },
   left: { alignSelf: 'flex-start', alignItems: 'flex-start' },
   right: { alignSelf: 'flex-end', alignItems: 'flex-end' },
   replyTo: { gap: 4 },
   replyLabel: { color: colors.textMuted, fontSize: 12 },
   replyPhoto: { width: 120, height: 120, borderRadius: 18, backgroundColor: colors.surfaceHigh },
   replyGone: { alignItems: 'center', justifyContent: 'center' },
-  photoMsg: { width: 220, height: 220, borderRadius: 20, backgroundColor: colors.surfaceHigh },
+  photoMsg: { width: 220, height: 220, borderRadius: R, backgroundColor: colors.surfaceHigh },
   uploading: { alignItems: 'center', justifyContent: 'center', gap: 8 },
   uploadingText: { color: colors.textMuted, fontSize: 13 },
-  bubble: { paddingHorizontal: 14, paddingVertical: 10, borderRadius: 20 },
-  bubbleMine: { backgroundColor: colors.accent, borderBottomRightRadius: 6 },
-  bubbleTheirs: {
-    backgroundColor: colors.surface,
-    borderBottomLeftRadius: 6,
-    borderWidth: 1,
-    borderColor: colors.border,
-  },
+  bubble: { paddingHorizontal: 14, paddingVertical: 9, borderRadius: R },
+  bubbleMine: { backgroundColor: colors.accent },
+  bubbleTheirs: { backgroundColor: colors.surface, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border },
   bubbleText: { color: colors.text, fontSize: 15, lineHeight: 21 },
   bubbleTextMine: { color: colors.onAccent },
   bigEmoji: { fontSize: 44, lineHeight: 54 },
-  time: { color: colors.textMuted, fontSize: 12, marginHorizontal: 4 },
+  time: { color: colors.textMuted, fontSize: 12, marginHorizontal: 6, marginTop: 2 },
+  // Giờ trong bong bóng: chữ trong suốt giữ chỗ + giờ thật đặt ở góc dưới bên phải
+  timeSpacer: { fontSize: 12, lineHeight: 21, color: 'transparent' },
+  timeInside: { position: 'absolute', right: 12, bottom: 8, fontSize: 12, lineHeight: 15, color: colors.textMuted },
+  timeInsideMine: { color: colors.onAccent, opacity: 0.75 },
+  seenRow: { flexDirection: 'row', alignItems: 'center', gap: 3, marginTop: 3, marginRight: 4 },
+  seenText: { color: colors.textMuted, fontSize: 12, fontWeight: '600' },
+  seenTextOn: { color: colors.accentText },
+  // Màn chat trống: gợi ý mở lời
+  starters: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 10, marginTop: 6 },
+  starter: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    height: 44,
+    paddingHorizontal: 18,
+    borderRadius: radius.pill,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  starterPressed: { backgroundColor: colors.accentSoft, borderColor: colors.accentSoft },
+  starterEmoji: { fontSize: 18 },
+  starterText: { color: colors.text, fontSize: 15, fontWeight: '700' },
   inputBar: {
     flexDirection: 'row',
     alignItems: 'flex-end',
@@ -1194,7 +1473,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  sendBtnIdle: { backgroundColor: colors.surfaceHigh },
+  quickBtn: { width: 46, height: 46, borderRadius: 23, alignItems: 'center', justifyContent: 'center' },
+  quickBtnPressed: { backgroundColor: colors.caramelSoft },
+  quickEmoji: { fontSize: 28, lineHeight: 34 },
   emojiPanel: {
     height: 280,
     backgroundColor: colors.surface,

@@ -46,3 +46,6 @@ example
 # Build output cua module native local
 modules/*/android/build/
 modules/*/android/.cxx/
+
+# Supabase CLI (bo nho dem, khong dua len git)
+supabase/.temp/

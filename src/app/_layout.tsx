@@ -1,6 +1,6 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useFonts } from 'expo-font';
-import { DefaultTheme, router, Stack, ThemeProvider, type ErrorBoundaryProps } from 'expo-router';
+import { DefaultTheme, router, Stack, type Href, ThemeProvider, type ErrorBoundaryProps } from 'expo-router';
 import * as Notifications from 'expo-notifications';
 import { useEffect } from 'react';
 import { ActivityIndicator, AppState, Platform, Pressable, StyleSheet, View } from 'react-native';
@@ -16,6 +16,7 @@ import { AuthProvider, useAuth } from '@/lib/auth';
 import { installGlobalErrorLogging, logError } from '@/lib/errorLog';
 import { takeInvite } from '@/lib/pendingInvite';
 import { openFromPush, registerForPush } from '@/lib/push';
+import { onWebPushOpen } from '@/lib/webPush';
 import { syncWidget } from '@/lib/widget';
 import { loadCategories } from '@/services/categoryService';
 import { clearMustTry, loadMustTry } from '@/services/mustTryService';
@@ -82,6 +83,9 @@ function RootStack() {
   useEffect(() => {
     if (userId) registerForPush();
   }, [userId]);
+
+  // Web: bấm thông báo lúc app đang mở → chuyển màn tại chỗ
+  useEffect(() => onWebPushOpen((path) => router.push(path as Href)), []);
 
   // Widget màn hình chính (iOS): ghi khoá widget của tài khoản đang dùng
   useEffect(() => {

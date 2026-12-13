@@ -77,6 +77,8 @@ export type ConversationInfo = {
   members: {
     user_id: string;
     role: 'admin' | 'member';
+    /** Lần cuối người này mở cuộc trò chuyện → hiện "Đã xem" */
+    last_read_at?: string;
     profile: { id: string; username: string; display_name: string; avatar_url: string | null };
   }[];
 };
@@ -128,7 +130,7 @@ export async function openChatWith(friendId: string) {
 }
 
 const INFO_FIELDS =
-  'id, is_group, name, avatar_url, created_by, members:conversation_members(user_id, role, profile:profiles(id, username, display_name, avatar_url))';
+  'id, is_group, name, avatar_url, created_by, members:conversation_members(user_id, role, last_read_at, profile:profiles(id, username, display_name, avatar_url))';
 
 export async function fetchConversationInfo(conversationId: string): Promise<ConversationInfo | null> {
   const query = (fields: string) =>
@@ -522,6 +524,24 @@ export async function fetchUpcomingInvites(limit = 10): Promise<UpcomingInvite[]
 }
 
 // ---------- Realtime ----------
+
+/** Thành viên đọc tin trong 1 cuộc trò chuyện (last_read_at đổi) → hiện "Đã xem" ngay. Trả về hàm huỷ. */
+export function subscribeToReadReceipts(conversationId: string, onRead: (userId: string, lastReadAt: string) => void) {
+  const channel = supabase
+    .channel(`reads-${conversationId}-${Math.random().toString(36).slice(2)}`)
+    .on(
+      'postgres_changes',
+      { event: 'UPDATE', schema: 'public', table: 'conversation_members', filter: `conversation_id=eq.${conversationId}` },
+      (payload) => {
+        const row = payload.new as { user_id?: string; last_read_at?: string };
+        if (row.user_id && row.last_read_at) onRead(row.user_id, row.last_read_at);
+      }
+    )
+    .subscribe();
+  return () => {
+    supabase.removeChannel(channel);
+  };
+}
 
 /** Lắng nghe tin nhắn mới trong mọi cuộc trò chuyện của tôi (RLS tự lọc). Trả về hàm huỷ. */
 export function subscribeToMessages(onMessage: (messageId: string, conversationId: string, senderId: string) => void) {

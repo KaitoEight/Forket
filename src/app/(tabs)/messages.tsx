@@ -162,12 +162,13 @@ export default function ChatListScreen() {
                     <Text style={styles.name} numberOfLines={1}>
                       {item.title}
                     </Text>
-                    {item.is_group && <Text style={styles.time}>{item.member_count} người</Text>}
-                    {item.last_at && <Text style={styles.time}>{timeAgo(item.last_at)}</Text>}
+                    {item.last_at && (
+                      <Text style={[styles.time, unread && styles.timeUnread]}>{timeAgo(item.last_at)}</Text>
+                    )}
                   </View>
                   <View style={styles.rowTop}>
                     <Text style={[styles.preview, unread && styles.previewUnread]} numberOfLines={1}>
-                      {item.is_group && !item.last_at ? 'Nhóm mới — nhắn gì đó đi!' : `${prefix}${previewText(item)}`}
+                      {item.is_group && !item.last_at ? 'Nhóm mới' : `${prefix}${previewText(item)}`}
                     </Text>
                     {isOpening && <ActivityIndicator size="small" color={colors.accent} />}
                     {unread && (
@@ -289,6 +290,7 @@ const styles = StyleSheet.create({
   rowTop: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   name: { color: colors.text, fontWeight: '800', fontSize: 16, flex: 1 },
   time: { color: colors.textMuted, fontSize: 12 },
+  timeUnread: { color: colors.accentText, fontWeight: '700' },
   preview: { color: colors.textMuted, fontSize: 14, flex: 1 },
   previewUnread: { color: colors.text, fontWeight: '700' },
   unread: {

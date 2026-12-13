@@ -1,7 +1,7 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useFocusEffect } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { ActivityIndicator, FlatList, Pressable, RefreshControl, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -13,6 +13,7 @@ import { colors, radius, statusBarStyle } from '@/constants/theme';
 import { useAuth } from '@/lib/auth';
 import { appAlert } from '@/lib/appAlert';
 import { handlePremiumError } from '@/lib/premium';
+import { registerWebPush, subscribeWebPushPermission, webPushPermission } from '@/lib/webPush';
 import { acceptFriendRequest, removeFriendship } from '@/services/friendService';
 import {
   describeNotification,
@@ -36,6 +37,12 @@ export default function NotificationsScreen() {
   const insets = useSafeAreaInsets();
   const { session } = useAuth();
   const userId = session?.user.id;
+
+  // Web/PWA: trình duyệt chỉ cho hỏi quyền khi người dùng bấm
+  const webPerm = useSyncExternalStore(subscribeWebPushPermission, webPushPermission, () => 'unsupported' as const);
+  const enableWebPush = () => {
+    registerWebPush(true);
+  };
 
   const [items, setItems] = useState<AppNotification[]>([]);
   const [loading, setLoading] = useState(true);
@@ -177,6 +184,16 @@ export default function NotificationsScreen() {
         }
       />
 
+      {webPerm === 'default' && (
+        <Pressable
+          onPress={enableWebPush}
+          accessibilityRole="button"
+          style={({ pressed }) => [styles.enablePush, pressed && styles.dim]}>
+          <Ionicons name="notifications" size={18} color={colors.onAccent} />
+          <Text style={styles.enablePushText}>Bật thông báo</Text>
+        </Pressable>
+      )}
+
       {loading ? (
         <ActivityIndicator color={colors.accent} style={styles.loader} />
       ) : error ? (
@@ -254,6 +271,19 @@ const styles = StyleSheet.create({
   },
   declineText: { color: colors.text, fontWeight: '700', fontSize: 14 },
   dim: { opacity: 0.5 },
+  enablePush: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    alignSelf: 'center',
+    height: 44,
+    paddingHorizontal: 20,
+    marginBottom: 12,
+    borderRadius: radius.pill,
+    backgroundColor: colors.accent,
+  },
+  enablePushText: { color: colors.onAccent, fontWeight: '800', fontSize: 15 },
   empty: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 10, padding: 32 },
   emptyTitle: { color: colors.text, fontSize: 17, fontWeight: '800' },
   emptyText: { color: colors.textMuted, fontSize: 14, textAlign: 'center', lineHeight: 20 },

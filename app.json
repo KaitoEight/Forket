@@ -133,7 +133,9 @@
         }
       ],
       "expo-video",
-      "@bacons/apple-targets"
+      "@bacons/apple-targets",
+      "./plugins/withGradleWorkers",
+      "./plugins/withMlKitDependencies"
     ],
     "experiments": {
       "typedRoutes": true,

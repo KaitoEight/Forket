@@ -149,6 +149,23 @@ Cài đặt:
    - App **không** hỏi quyền thông báo lúc vừa mở. Nó hỏi ngay sau khi người dùng gửi / đồng ý lời mời kết bạn hoặc đăng ảnh đầu tiên. iOS chỉ cho hỏi một lần, hỏi lúc có lý do thì ít bị từ chối hơn.
 4. Chạy `20261210000000_new_post_push.sql`: bạn bè đăng ảnh thì những người bạn còn lại nhận push ("An vừa check-in ở Phở Thìn"). Mỗi người đăng chỉ tạo 1 push trong 30 phút.
 
+### Thông báo trên bản web / PWA (Web Push)
+
+Expo Push không gửi được tới trình duyệt, nên bản web dùng Web Push (VAPID) qua Edge Function `web-push-send`. iPhone chỉ nhận được khi đã "Thêm vào MH chính" (iOS 16.4+). Người dùng bật bằng nút **Bật thông báo** ở màn Thông báo, vì trình duyệt chỉ cho hỏi quyền khi người dùng bấm.
+
+1. Chạy `20261213000000_web_push.sql`.
+2. Đặt secret cho function, lấy giá trị từ `.env`. Cặp khoá VAPID đã có sẵn; muốn tạo lại thì chạy `npx web-push generate-vapid-keys`:
+   ```bash
+   npx supabase secrets set VAPID_PUBLIC_KEY=<EXPO_PUBLIC_WEB_PUSH_KEY> VAPID_PRIVATE_KEY=<VAPID_PRIVATE_KEY> WEB_PUSH_SECRET=<WEB_PUSH_SECRET>
+   npx supabase functions deploy web-push-send --no-verify-jwt
+   ```
+3. Cho database biết địa chỉ function (SQL Editor, chạy 1 lần):
+   ```sql
+   select vault.create_secret('https://<project-ref>.supabase.co/functions/v1/web-push-send', 'web_push_url');
+   select vault.create_secret('<WEB_PUSH_SECRET>', 'web_push_secret');
+   ```
+4. `npm run deploy:web` (khoá public `EXPO_PUBLIC_WEB_PUSH_KEY` được đóng vào bản web lúc build).
+
 ## Bản web
 
 Bản web chạy tại **https://forket.expo.app** (Expo Hosting, gói miễn phí). Đăng lại sau khi sửa code:

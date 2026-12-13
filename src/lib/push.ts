@@ -6,6 +6,7 @@ import { router } from 'expo-router';
 import { Platform } from 'react-native';
 
 import { supabase } from './supabase';
+import { registerWebPush, unregisterWebPush } from './webPush';
 
 const isWeb = Platform.OS === 'web';
 
@@ -41,6 +42,10 @@ function pushSupported() {
  * iOS chỉ cho hỏi 1 lần: hỏi lúc vừa cài app thì dễ bị từ chối vĩnh viễn.
  */
 export async function registerForPush(ask = false) {
+  if (isWeb) {
+    await registerWebPush(ask);
+    return;
+  }
   if (!pushSupported()) return;
   try {
     if (Platform.OS === 'android') {
@@ -70,11 +75,16 @@ export async function registerForPush(ask = false) {
 /** Đăng xuất → máy này không nhận push của tài khoản cũ nữa (gọi TRƯỚC khi đăng xuất) */
 /** Hỏi quyền thông báo vào lúc có lý do rõ ràng (đã có quyền / đã từ chối thì không làm phiền) */
 export function askPushAtGoodMoment() {
-  if (currentToken) return;
+  // Web: trình duyệt chỉ cho hỏi trong cú bấm → dùng nút "Bật thông báo" ở màn Thông báo
+  if (isWeb || currentToken) return;
   registerForPush(true);
 }
 
 export async function unregisterPush() {
+  if (isWeb) {
+    await unregisterWebPush();
+    return;
+  }
   const token = currentToken;
   currentToken = null;
   if (!token) return;
