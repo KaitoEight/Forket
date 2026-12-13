@@ -11,7 +11,7 @@ Dự án làm cho vui, viết bằng **Expo (React Native)** và dùng **Supabas
   - Tìm quán theo tên trên toàn bộ dữ liệu (không cần gõ dấu). Bấm vào ô tìm kiếm sẽ thấy quán *đã đi gần đây* và *đi nhiều nhất*.
   - Lọc theo Đồ ăn / Đồ uống và từng loại (cà phê, bún/phở…), theo ảnh, theo điểm, và theo **quán bạn bè đã đi**.
   - Bấm ảnh trên thẻ quán để xem toàn màn hình. Người ghim quán sửa được tên/địa chỉ/loại, xoá quán khi chưa ai khác dùng, hoặc bỏ quyền quản lý.
-- **Bảng tin**: ảnh của bạn và bạn bè, cập nhật theo realtime. Bạn có thể thả cảm xúc, trả lời ảnh (gửi thẳng vào chat), chụm 2 ngón / chạm đúp để zoom ảnh, và xoá ảnh của mình.
+- **Bảng tin**: ảnh của bạn và bạn bè, cập nhật theo realtime. Bạn có thể thả cảm xúc, trả lời ảnh (gửi thẳng vào chat) và xoá ảnh của mình.
 - **Bạn bè**: kết bạn bằng `@username`, **mã QR** hoặc **link mời** (`https://forket.expo.app/add/<mã>`), chặn người dùng.
   - Link mời bấm được trong Zalo / Messenger và mở được cả khi người nhận chưa cài app (mở bản web).
   - Người nhận chưa đăng nhập: đăng ký / đăng nhập xong sẽ tự mở trang người mời.

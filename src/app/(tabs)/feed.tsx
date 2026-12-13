@@ -1,4 +1,5 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
+import { Image } from 'expo-image';
 import { router, useIsFocused } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useRef, useState } from 'react';
@@ -23,7 +24,6 @@ import { SHARE_ICON, ShareCardSheet, canShareCard, type ShareCardPost } from '@/
 import { TabHeader } from '@/components/TabHeader';
 import { NotificationBell } from '@/components/NotificationBell';
 import { PostVideo } from '@/components/PostVideo';
-import { ZoomableImage } from '@/components/ZoomableImage';
 import { EmptyArt } from '@/components/EmptyArt';
 import { colors, radius, statusBarStyle } from '@/constants/theme';
 import { useKeyboardVisible } from '@/hooks/useKeyboardVisible';
@@ -474,11 +474,13 @@ function PostPage({
       accessible={false}
     >
       <View style={[styles.photo, { width: size, height: size }]}>
-        {/* Chụm 2 ngón (hoặc chạm đúp) để zoom ảnh */}
         {post.video_url ? (
           <PostVideo uri={post.video_url} poster={post.image_url} active={active} />
         ) : (
-          <ZoomableImage uri={post.image_url} contentFit="cover" transition={200} />
+          // Ảnh không nhận chạm: vuốt trên ảnh vẫn cuộn bảng tin, nhấn giữ không bật menu lưu ảnh của Safari
+          <View style={styles.photoImg}>
+            <Image source={{ uri: post.image_url }} style={StyleSheet.absoluteFill} contentFit="cover" transition={200} />
+          </View>
         )}
         {post.caption ? (
           <View style={styles.captionPill}>
@@ -777,6 +779,7 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
     backgroundColor: colors.surface,
   },
+  photoImg: { ...StyleSheet.absoluteFill, pointerEvents: 'none' },
   captionPill: {
     position: 'absolute',
     bottom: 20,
