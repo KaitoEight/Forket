@@ -18,6 +18,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Text, TextInput } from '@/components/AppText';
+import { DRAW_COLORS, DRAW_WIDTHS, DrawLayer } from '@/components/DrawLayer';
 import { FilteredPhoto, FILTERS_SUPPORTED, PhotoEditPanel, type OutlineStatus } from '@/components/FilterPreview';
 import { IconButton } from '@/components/IconButton';
 import { LocationPickerSheet } from '@/components/LocationPickerSheet';
@@ -78,6 +79,10 @@ export default function CameraScreen() {
   const [elapsed, setElapsed] = useState(0);
   const [videoUri, setVideoUri] = useState<string | null>(null);
   const [edit, setEdit] = useState<PhotoEdit>(NO_EDIT);
+  // Công cụ chỉnh ảnh ẩn sau nút trên ảnh (như story Instagram): 'adjust' = bộ lọc + chỉnh, 'draw' = vẽ tay
+  const [panel, setPanel] = useState<'none' | 'adjust' | 'draw'>('none');
+  const [drawColor, setDrawColor] = useState(DRAW_COLORS[0]);
+  const [drawWidth, setDrawWidth] = useState(DRAW_WIDTHS[1]);
   // Viền món ăn cho nét vẽ: chỉ tách nền khi người dùng chọn một nét vẽ (tốn ~0.5–1 giây)
   const [outline, setOutline] = useState<FoodOutline | null>(null);
   const [outlineStatus, setOutlineStatus] = useState<OutlineStatus>('idle');
@@ -262,6 +267,7 @@ export default function CameraScreen() {
     setPhotoUri(null);
     setVideoUri(null);
     setEdit(NO_EDIT);
+    setPanel('none');
     setOutline(null);
     setOutlineStatus('idle');
     outlineFor.current = null;
@@ -435,7 +441,7 @@ export default function CameraScreen() {
           keyboardShouldPersistTaps="handled"
           automaticallyAdjustKeyboardInsets
           showsVerticalScrollIndicator={false}
-          scrollEnabled={captured}
+          scrollEnabled={captured && panel !== 'draw'}
         >
           {/* Khung ảnh vuông bo góc — chạm vào ảnh để đóng bàn phím */}
           <Pressable
@@ -490,7 +496,7 @@ export default function CameraScreen() {
               </View>
             )}
 
-            {captured && (
+            {captured && panel === 'none' && (
               <TextInput
                 style={styles.captionInput}
                 value={caption}
@@ -503,6 +509,39 @@ export default function CameraScreen() {
               />
             )}
 
+            {photoUri && !videoUri && FILTERS_SUPPORTED && (
+              <DrawLayer
+                size={size}
+                strokes={edit.strokes}
+                active={panel === 'draw'}
+                color={drawColor}
+                width={drawWidth}
+                onChange={(strokes) => setEdit((prev) => ({ ...prev, strokes }))}
+              />
+            )}
+
+            {/* Nút mở công cụ chỉnh ảnh: mặc định ẩn cho gọn, bấm mới hiện */}
+            {photoUri && !videoUri && FILTERS_SUPPORTED && !sending && (
+              <View style={styles.toolBtns} pointerEvents="box-none">
+                <Pressable
+                  style={[styles.toolBtn, panel === 'adjust' && styles.toolBtnOn]}
+                  onPress={() => setPanel(panel === 'adjust' ? 'none' : 'adjust')}
+                  accessibilityLabel="Bộ lọc và chỉnh ảnh"
+                  hitSlop={6}
+                >
+                  <Ionicons name="color-filter" size={22} color={panel === 'adjust' ? colors.onAccent : colors.onPhoto} />
+                </Pressable>
+                <Pressable
+                  style={[styles.toolBtn, panel === 'draw' && styles.toolBtnOn]}
+                  onPress={() => setPanel(panel === 'draw' ? 'none' : 'draw')}
+                  accessibilityLabel="Vẽ lên ảnh"
+                  hitSlop={6}
+                >
+                  <Ionicons name="brush" size={20} color={panel === 'draw' ? colors.onAccent : colors.onPhoto} />
+                </Pressable>
+              </View>
+            )}
+
             {capturing && (
               <View style={[StyleSheet.absoluteFill, styles.busy]}>
                 <ActivityIndicator color={colors.onPhoto} />
@@ -510,8 +549,8 @@ export default function CameraScreen() {
             )}
           </Pressable>
 
-          {/* Bộ lọc + chỉnh ảnh + vẽ quanh món (một phần miễn phí, còn lại Premium) */}
-          {photoUri && FILTERS_SUPPORTED && (
+          {/* Bộ lọc + chỉnh ảnh + vẽ quanh món (một phần miễn phí, còn lại Premium) — chỉ hiện khi bấm "Aa" */}
+          {photoUri && FILTERS_SUPPORTED && panel === 'adjust' && (
             <PhotoEditPanel
               uri={photoUri}
               edit={edit}
@@ -523,8 +562,57 @@ export default function CameraScreen() {
             />
           )}
 
-          {/* Chọn quán (chỉ hiện sau khi chụp) */}
-          {captured && (
+          {/* Vẽ tay: màu, cỡ nét, hoàn tác */}
+          {photoUri && FILTERS_SUPPORTED && panel === 'draw' && (
+            <View style={styles.drawCard}>
+              <View style={styles.swatchRow}>
+                {DRAW_COLORS.map((c) => (
+                  <Pressable
+                    key={c}
+                    onPress={() => setDrawColor(c)}
+                    hitSlop={4}
+                    accessibilityLabel={`Màu ${c}`}
+                    accessibilityState={{ selected: drawColor === c }}
+                    style={[styles.swatchRing, drawColor === c && styles.swatchRingOn]}
+                  >
+                    <View style={[styles.swatch, { backgroundColor: c }]} />
+                  </Pressable>
+                ))}
+              </View>
+              <View style={styles.drawFooter}>
+                <View style={styles.sizeGroup}>
+                  {DRAW_WIDTHS.map((w) => (
+                    <Pressable
+                      key={w}
+                      onPress={() => setDrawWidth(w)}
+                      hitSlop={4}
+                      accessibilityLabel="Cỡ nét"
+                      accessibilityState={{ selected: drawWidth === w }}
+                      style={[styles.widthBtn, drawWidth === w && styles.widthBtnOn]}
+                    >
+                      <View style={{ width: 6 + w * 500, height: 6 + w * 500, borderRadius: 20, backgroundColor: colors.text }} />
+                    </Pressable>
+                  ))}
+                </View>
+                <View style={styles.drawActions}>
+                  <Pressable
+                    style={[styles.drawAction, edit.strokes.length === 0 && styles.dimmed]}
+                    disabled={edit.strokes.length === 0}
+                    onPress={() => setEdit((prev) => ({ ...prev, strokes: prev.strokes.slice(0, -1) }))}
+                    accessibilityLabel="Hoàn tác nét vẽ"
+                  >
+                    <Ionicons name="return-up-back" size={24} color={colors.text} />
+                  </Pressable>
+                  <Pressable style={styles.drawDone} onPress={() => setPanel('none')}>
+                    <Text style={styles.drawDoneText}>Xong</Text>
+                  </Pressable>
+                </View>
+              </View>
+            </View>
+          )}
+
+          {/* Chọn quán (chỉ hiện sau khi chụp; ẩn khi đang chỉnh ảnh / vẽ cho gọn) */}
+          {captured && panel === 'none' && (
             <View style={styles.placePicker}>
               <ScrollView
                 horizontal
@@ -755,6 +843,69 @@ const styles = StyleSheet.create({
   zoomTrack: { width: 80, height: 4, borderRadius: 2, backgroundColor: 'rgba(255,255,255,0.3)', overflow: 'hidden' },
   zoomFill: { height: 4, backgroundColor: colors.onPhoto },
   zoomText: { color: colors.onPhoto, fontWeight: '700', fontSize: 12 },
+  toolBtns: { position: 'absolute', top: 14, right: 14, gap: 10 },
+  toolBtn: {
+    width: 42,
+    height: 42,
+    borderRadius: 21,
+    backgroundColor: 'rgba(0,0,0,0.5)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  toolBtnOn: { backgroundColor: colors.accent },
+  drawCard: {
+    alignSelf: 'stretch',
+    marginHorizontal: 16,
+    padding: 14,
+    gap: 12,
+    borderRadius: radius.card,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  swatchRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  swatchRing: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    borderWidth: 2,
+    borderColor: 'transparent',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  swatchRingOn: { borderColor: colors.accent },
+  swatch: { width: 28, height: 28, borderRadius: 14, borderWidth: 1, borderColor: colors.border },
+  drawFooter: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  sizeGroup: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  widthBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: colors.surfaceHigh,
+    borderWidth: 2,
+    borderColor: 'transparent',
+  },
+  widthBtnOn: { borderColor: colors.accent },
+  drawActions: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  drawAction: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: colors.surfaceHigh,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  dimmed: { opacity: 0.4 },
+  drawDone: {
+    backgroundColor: colors.accent,
+    paddingHorizontal: 22,
+    height: 44,
+    borderRadius: radius.pill,
+    justifyContent: 'center',
+  },
+  drawDoneText: { color: colors.onAccent, fontWeight: '800', fontSize: 15 },
   viewfinder: {
     borderRadius: radius.viewfinder,
     overflow: 'hidden',

@@ -11,31 +11,12 @@ import { tagLabel } from '@/constants/placeTags';
 import { colors, radius } from '@/constants/theme';
 import { formatInviteTime } from '@/lib/inviteTime';
 import type { ChatPlace, Vote } from '@/services/chatService';
-import { fetchPlacesByIds, type MapPlace } from '@/services/placeService';
+import { peekPlaceStats, loadPlaceStats } from '@/services/placeStats';
+import type { MapPlace } from '@/services/placeService';
+import { StarRating } from '@/components/StarRating';
 import { toggleMustTry, useMustTryIds } from '@/services/mustTryService';
 
 type Person = { id: string; username: string; display_name: string; avatar_url: string | null };
-
-// Ảnh bìa + điểm của quán (dùng chung giữa các card trong 1 lần mở app)
-const statsCache = new Map<string, MapPlace | null>();
-const pending = new Map<string, Promise<MapPlace | null>>();
-
-function loadStats(id: string) {
-  if (statsCache.has(id)) return Promise.resolve(statsCache.get(id) ?? null);
-  let p = pending.get(id);
-  if (!p) {
-    p = fetchPlacesByIds([id])
-      .then(([x]) => x ?? null)
-      .catch(() => null)
-      .then((x) => {
-        statsCache.set(id, x);
-        pending.delete(id);
-        return x;
-      });
-    pending.set(id, p);
-  }
-  return p;
-}
 
 type Props = {
   kind: 'place' | 'invite';
@@ -43,6 +24,8 @@ type Props = {
   note: string | null;
   /** Giờ hẹn của lời rủ (ISO) */
   inviteAt?: string | null;
+  /** Đánh giá của người gửi cho quán (chủ động chia sẻ) */
+  senderRating?: number | null;
   mine: boolean;
   meId: string | undefined;
   votes: Vote[];
@@ -51,15 +34,15 @@ type Props = {
 };
 
 /** Card quán trong chat. kind = 'invite' → thêm phần vote "Đi" / "Thôi" */
-export function PlaceMessageCard({ kind, place, note, inviteAt, mine, meId, votes, people, onVote }: Props) {
-  const [stats, setStats] = useState<MapPlace | null>(() => (place ? (statsCache.get(place.id) ?? null) : null));
+export function PlaceMessageCard({ kind, place, note, inviteAt, senderRating, mine, meId, votes, people, onVote }: Props) {
+  const [stats, setStats] = useState<MapPlace | null>(() => (place ? (peekPlaceStats(place.id) ?? null) : null));
   const [votersOpen, setVotersOpen] = useState(false);
   const mustTry = useMustTryIds().has(place?.id ?? '');
 
   useEffect(() => {
     if (!place) return;
     let active = true;
-    loadStats(place.id).then((s) => active && setStats(s));
+    loadPlaceStats(place.id).then((s) => active && setStats(s));
     return () => {
       active = false;
     };
@@ -123,6 +106,12 @@ export function PlaceMessageCard({ kind, place, note, inviteAt, mine, meId, vote
           <Text style={styles.muted} numberOfLines={1}>
             {place.address}
           </Text>
+        )}
+        {!!senderRating && (
+          <View style={styles.senderRating}>
+            <StarRating value={senderRating} size={14} />
+            <Text style={styles.muted}>người gửi đánh giá</Text>
+          </View>
         )}
         {!!note && <Text style={styles.note}>“{note}”</Text>}
       </View>
@@ -319,6 +308,7 @@ function VotersSheet({
 }
 
 const styles = StyleSheet.create({
+  senderRating: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   card: {
     width: 250,
     borderRadius: 22,

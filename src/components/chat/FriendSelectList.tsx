@@ -12,11 +12,14 @@ export function FriendSelectList({
   selected,
   onToggle,
   emptyText,
+  hints,
 }: {
   friends: Profile[];
   selected: string[];
   onToggle: (id: string) => void;
   emptyText: string;
+  /** Dòng phụ theo id (VD: "3 bạn chung") */
+  hints?: Record<string, string>;
 }) {
   if (friends.length === 0) return <Text style={styles.empty}>{emptyText}</Text>;
   return (
@@ -35,7 +38,7 @@ export function FriendSelectList({
               <Text style={styles.name} numberOfLines={1}>
                 {f.display_name}
               </Text>
-              <Text style={styles.user}>@{f.username}</Text>
+              <Text style={styles.user}>@{f.username}{hints?.[f.id] ? ` · ${hints[f.id]}` : ''}</Text>
             </View>
             <Ionicons
               name={on ? 'checkmark-circle' : 'ellipse-outline'}

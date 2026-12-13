@@ -18,11 +18,12 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Text, TextInput } from '@/components/AppText';
-import { Avatar } from '@/components/Avatar';
 import { IconButton } from '@/components/IconButton';
 import { SHARE_ICON, ShareCardSheet, canShareCard, type ShareCardPost } from '@/components/ShareCardSheet';
 import { TabHeader } from '@/components/TabHeader';
 import { NotificationBell } from '@/components/NotificationBell';
+import { PlaceRatingChip } from '@/components/PlaceRatingChip';
+import { PostInfo } from '@/components/PostInfo';
 import { PostVideo } from '@/components/PostVideo';
 import { EmptyArt } from '@/components/EmptyArt';
 import { colors, radius, statusBarStyle } from '@/constants/theme';
@@ -39,7 +40,6 @@ import {
   deletePost,
   subscribeToDeletedPosts,
   subscribeToNewPosts,
-  timeAgo,
   type Post,
 } from '@/services/postService';
 import {
@@ -49,7 +49,6 @@ import {
   toggleReaction,
 } from '@/services/reactionService';
 import { appAlert } from '@/lib/appAlert';
-import { formatMoney } from '@/lib/money';
 import { askReport } from '@/lib/report';
 
 type Burst = { id: number; emoji: string };
@@ -461,7 +460,6 @@ function PostPage({
   onBlock: () => void;
 }) {
   const isMine = post.author?.id === meId;
-  const authorName = isMine ? 'Bạn' : (post.author?.display_name ?? 'Ai đó');
   const summary = summarizeReactions(post.reactions, meId);
 
   return (
@@ -533,6 +531,11 @@ function PostPage({
             <Ionicons name="ellipsis-horizontal" size={18} color={colors.onPhoto} />
           </Pressable>
         )}
+        {post.place && (
+          <View style={styles.ratingOnPhoto} pointerEvents="none">
+            <PlaceRatingChip placeId={post.place.id} />
+          </View>
+        )}
         {summary.length > 0 && (
           <Pressable style={styles.reactionChip} onPress={onPressReactions}>
             <Text style={styles.reactionChipText}>
@@ -546,60 +549,7 @@ function PostPage({
         )}
       </View>
 
-      <View style={styles.meta}>
-        <View style={styles.metaTop}>
-          <Pressable
-            style={styles.authorLink}
-            disabled={!post.author || isMine}
-            onPress={() => post.author && router.push({ pathname: '/user/[id]', params: { id: post.author.id } })}
-          >
-            {post.author && (
-              <Avatar
-                name={post.author.display_name}
-                seed={post.author.username}
-                uri={post.author.avatar_url}
-                size={24}
-              />
-            )}
-            <Text style={styles.author} numberOfLines={1}>
-              {authorName}
-            </Text>
-          </Pressable>
-          {post.place ? (
-            <>
-              <Text style={styles.dot}>·</Text>
-              <Pressable
-                style={styles.placeLink}
-                hitSlop={6}
-                accessibilityRole="link"
-                accessibilityLabel={`Xem ${post.place.name} trên bản đồ`}
-                onPress={() => {
-                  const placeId = post.place?.id;
-                  if (placeId) router.navigate({ pathname: '/', params: { focusPlace: placeId } });
-                }}
-              >
-                <Ionicons name="location" size={14} color={colors.accent} />
-                <Text style={styles.placeName} numberOfLines={1}>
-                  {post.place.name}
-                </Text>
-              </Pressable>
-            </>
-          ) : null}
-        </View>
-        {/* Thời gian đăng nằm dòng dưới, thẳng hàng với tên */}
-        <Text style={styles.time}>{timeAgo(post.created_at)}</Text>
-      </View>
-
-      {post.dish ? (
-        <View style={styles.extras}>
-          <View style={styles.dishChip}>
-            <Text style={styles.dishText} numberOfLines={1}>
-              🍽️ {post.dish}
-              {post.price ? ` · ${formatMoney(post.price)}` : ''}
-            </Text>
-          </View>
-        </View>
-      ) : null}
+      <PostInfo post={post} isMine={isMine} />
     </Pressable>
   );
 }
@@ -770,6 +720,7 @@ function EmojiBurst({ emoji, onDone }: { emoji: string; onDone: () => void }) {
 }
 
 const styles = StyleSheet.create({
+  ratingOnPhoto: { position: 'absolute', top: 16, right: 16 },
   screen: { flex: 1, backgroundColor: colors.bg },
   flex: { flex: 1 },
   page: { alignItems: 'center', justifyContent: 'center', gap: 14 },
@@ -793,7 +744,7 @@ const styles = StyleSheet.create({
   captionText: { color: colors.onPhoto, fontSize: 16, fontWeight: '700', textAlign: 'center' },
   reactionChip: {
     position: 'absolute',
-    top: 16,
+    top: 60,
     right: 16,
     backgroundColor: colors.overlay,
     paddingHorizontal: 12,
@@ -801,23 +752,6 @@ const styles = StyleSheet.create({
     borderRadius: radius.pill,
   },
   reactionChipText: { color: colors.onPhoto, fontWeight: '800', fontSize: 14 },
-  authorLink: { flexDirection: 'row', alignItems: 'center', gap: 6, flexShrink: 1 },
-  meta: { alignSelf: 'stretch', paddingHorizontal: 24, gap: 2 },
-  metaTop: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  author: { color: colors.text, fontWeight: '800', fontSize: 15, flexShrink: 0, maxWidth: 140 },
-  placeLink: { flexDirection: 'row', alignItems: 'center', gap: 4, flexShrink: 1 },
-  placeName: { color: colors.accent, fontWeight: '700', fontSize: 15, flexShrink: 1, textDecorationLine: 'underline' },
-  dot: { color: colors.textMuted },
-  time: { color: colors.textMuted, fontSize: 13, marginLeft: 30 },
-  extras: { alignSelf: 'stretch', flexDirection: 'row', paddingHorizontal: 24, marginTop: 4 },
-  dishChip: {
-    flexShrink: 1,
-    backgroundColor: colors.caramelSoft,
-    borderRadius: radius.pill,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-  },
-  dishText: { color: colors.brown, fontWeight: '700', fontSize: 14 },
   empty: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12, padding: 32 },
   emptyText: { color: colors.textMuted, fontSize: 15, textAlign: 'center' },
   retryBtn: {

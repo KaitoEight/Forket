@@ -1,6 +1,7 @@
 import { requireUserId } from '../lib/auth';
 import { cleanText } from '../lib/profanity';
 import { supabase } from '../lib/supabase';
+import { invalidatePlaceStats } from './placeStats';
 
 export type Review = {
   id: string;
@@ -39,6 +40,7 @@ export async function saveReview(placeId: string, rating: number, comment?: stri
 
   const { error } = await supabase.from('reviews').upsert(row, { onConflict: 'place_id,user_id' });
   if (error) throw error;
+  invalidatePlaceStats(placeId);
 }
 
 export async function deleteMyReview(placeId: string) {
@@ -49,6 +51,7 @@ export async function deleteMyReview(placeId: string) {
     .eq('place_id', placeId)
     .eq('user_id', userId);
   if (error) throw error;
+  invalidatePlaceStats(placeId);
 }
 
 /** Lắng nghe đánh giá của 1 quán thay đổi (thêm/sửa/xoá). Trả về hàm huỷ. */

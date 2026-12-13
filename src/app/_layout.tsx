@@ -112,8 +112,10 @@ function RootStack() {
   useEffect(() => {
     if (!userId) return;
     let cancelled = false;
-    takeInvite().then((code) => {
-      if (code && !cancelled) router.push({ pathname: '/add/[code]', params: { code } });
+    takeInvite().then((invite) => {
+      if (!invite || cancelled) return;
+      if (invite.kind === 'group') router.push({ pathname: '/join/[code]', params: { code: invite.code } });
+      else router.push({ pathname: '/add/[code]', params: { code: invite.code } });
     });
     return () => {
       cancelled = true;
@@ -177,6 +179,7 @@ function RootStack() {
         </Stack.Protected>
         {/* Mở được cả khi chưa / đã đăng nhập (đặt lại mật khẩu xong là đăng nhập luôn; link mời tự xử lý khi chưa đăng nhập) */}
         <Stack.Screen name="add/[code]" />
+        <Stack.Screen name="join/[code]" />
         <Stack.Screen name="reset-password" options={{ animation: 'slide_from_right' }} />
         <Stack.Screen name="support" options={{ animation: 'slide_from_right' }} />
         <Stack.Screen name="legal/terms" options={{ animation: 'slide_from_right' }} />

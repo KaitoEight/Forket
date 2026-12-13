@@ -1,6 +1,7 @@
 import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
 import { router } from 'expo-router';
 
+import { WEB_URL } from '../constants/app';
 import { requireUserId } from '../lib/auth';
 import { cleanText } from '../lib/profanity';
 import { setupError } from '../lib/setupError';
@@ -56,6 +57,8 @@ export type Message = {
   post_id: string | null;
   place_id: string | null;
   created_at: string;
+  /** Đánh giá của người gửi cho quán trong card (chủ động chia sẻ) */
+  place_rating?: number | null;
   /** Giờ hẹn của lời "Rủ đi" (nếu có) */
   invite_at?: string | null;
   /** Người được nhắc tên (@tên) trong tin này (chat nhóm) */
@@ -91,13 +94,15 @@ const MENTION_MESSAGE_FIELDS = BASE_MESSAGE_FIELDS.replace(
   'place_id, created_at,',
   'place_id, created_at, mentions, mention_all,'
 );
-const MESSAGE_FIELDS = MENTION_MESSAGE_FIELDS.replace('mention_all,', 'mention_all, invite_at,');
+const INVITE_MESSAGE_FIELDS = MENTION_MESSAGE_FIELDS.replace('mention_all,', 'mention_all, invite_at,');
+const MESSAGE_FIELDS = INVITE_MESSAGE_FIELDS.replace('invite_at,', 'invite_at, place_rating,');
 
 /** Thử từ đầy đủ cột → ít cột dần, để app vẫn chạy khi server chưa chạy hết các file SQL mới */
 async function withFieldFallback<T>(
   run: (fields: string) => PromiseLike<{ data: T | null; error: { code?: string; message?: string } | null }>
 ) {
   let res = await run(MESSAGE_FIELDS);
+  if (res.error?.code === '42703') res = await run(INVITE_MESSAGE_FIELDS);
   if (res.error?.code === '42703') res = await run(MENTION_MESSAGE_FIELDS);
   if (res.error?.code === '42703') res = await run(BASE_MESSAGE_FIELDS);
   return res;
@@ -222,7 +227,9 @@ export async function sendPlaceMessage(
   placeId: string,
   kind: 'place' | 'invite',
   body?: string,
-  inviteAt?: Date | null
+  inviteAt?: Date | null,
+  /** Đánh giá của tôi cho quán này (nếu có) → gửi kèm để người nhận (kể cả không là bạn bè) xem được */
+  rating?: number | null
 ) {
   const row: Record<string, unknown> = {
     conversation_id: conversationId,
@@ -230,10 +237,22 @@ export async function sendPlaceMessage(
     place_id: placeId,
     body: body?.trim() || null,
   };
+  // Tự đính kèm đánh giá của tôi cho quán này (nếu có) → người nhận thấy dù không là bạn bè
+  if (rating === undefined) {
+    const me = await requireUserId();
+    const { data } = await supabase.from('reviews').select('rating').eq('place_id', placeId).eq('user_id', me).maybeSingle();
+    rating = (data as { rating?: number } | null)?.rating ?? null;
+  }
+  if (rating) row.place_rating = rating;
   if (kind === 'invite' && inviteAt) row.invite_at = inviteAt.toISOString();
   try {
     return await insertMessage(row);
   } catch (e: any) {
+    // Server chưa chạy SQL mới → gửi card như cũ, không kèm đánh giá
+    if (row.place_rating && /place_rating/i.test(String(e?.message))) {
+      delete row.place_rating;
+      return await insertMessage(row);
+    }
     if (row.invite_at && /invite_at/i.test(String(e?.message))) {
       throw setupError('Server chưa bật giờ hẹn: hãy chạy file SQL 20261114010000_wishlist_invite_time.sql trong Supabase.');
     }
@@ -595,4 +614,113 @@ export function previewText(c: Pick<Conversation, 'last_body' | 'last_kind' | 'l
   if (c.last_image_url) return c.last_body ? `🖼️ ${c.last_body}` : '🖼️ Đã gửi một ảnh';
   if (c.last_post_id) return `💬 Trả lời ảnh: ${c.last_body ?? ''}`;
   return c.last_body ?? '';
+}
+
+
+// ---------- Bảo mật nhóm: 3 mức + link / QR ----------
+
+export type GroupJoinMode = 'friends' | 'mutual' | 'open';
+
+export type GroupPrivacy = { join_mode: GroupJoinMode; invite_code: string | null; requires_approval: boolean };
+
+const PRIVACY_SQL = 'Server chưa bật bảo mật nhóm: hãy chạy file SQL 20261214000000_privacy_group_modes.sql trong Supabase.';
+
+function privacyError(e: { code?: string; message?: string }) {
+  if (e.code === 'PGRST202') return setupError(PRIVACY_SQL);
+  return e as Error;
+}
+
+export async function fetchGroupPrivacy(conversationId: string): Promise<GroupPrivacy> {
+  const { data, error } = await supabase.rpc('get_group_privacy', { conv: conversationId });
+  if (error) {
+    if (error.code === 'PGRST202') return { join_mode: 'friends', invite_code: null, requires_approval: false };
+    throw error;
+  }
+  const row = ((data ?? []) as GroupPrivacy[])[0];
+  return row ? { ...row, requires_approval: !!row.requires_approval } : { join_mode: 'friends', invite_code: null, requires_approval: false };
+}
+
+export async function setGroupPrivacy(conversationId: string, mode: GroupJoinMode) {
+  const { error } = await supabase.rpc('set_group_privacy', { conv: conversationId, new_mode: mode });
+  if (error) throw privacyError(error);
+}
+
+export async function resetGroupInvite(conversationId: string): Promise<string> {
+  const { data, error } = await supabase.rpc('reset_group_invite', { conv: conversationId });
+  if (error) throw privacyError(error);
+  return data as string;
+}
+
+export type GroupInvitePreview = {
+  conversation_id: string;
+  name: string | null;
+  avatar_url: string | null;
+  member_count: number;
+  already_member: boolean;
+  /** Nhóm duyệt trước: bấm vào chỉ gửi yêu cầu */
+  requires_approval?: boolean;
+  /** Tôi đã xin vào và đang chờ */
+  request_pending?: boolean;
+};
+
+export async function previewGroupInvite(code: string): Promise<GroupInvitePreview | null> {
+  const { data, error } = await supabase.rpc('group_invite_preview', { code });
+  if (error) throw privacyError(error);
+  const row = ((data ?? []) as GroupInvitePreview[])[0];
+  return row ? { ...row, member_count: Number(row.member_count) } : null;
+}
+
+export type JoinResult = { status: 'joined' | 'pending'; conversation_id: string };
+
+export async function joinGroupByCode(code: string): Promise<JoinResult> {
+  const { data, error } = await supabase.rpc('join_group_by_code', { code });
+  if (error) throw privacyError(error);
+  // Server cũ (chưa chạy 20261214010000) trả về thẳng id nhóm
+  if (typeof data === 'string') return { status: 'joined', conversation_id: data };
+  const row = (Array.isArray(data) ? data[0] : data) as JoinResult;
+  return row;
+}
+
+export async function setGroupApproval(conversationId: string, required: boolean) {
+  const { error } = await supabase.rpc('set_group_approval', { conv: conversationId, required });
+  if (error) throw privacyError(error);
+}
+
+export type JoinRequest = { id: string; username: string; display_name: string; avatar_url: string | null };
+
+export async function fetchJoinRequests(conversationId: string): Promise<JoinRequest[]> {
+  const { data, error } = await supabase.rpc('get_join_requests', { conv: conversationId });
+  if (error) {
+    if (error.code === 'PGRST202') return [];
+    throw error;
+  }
+  return (data ?? []) as JoinRequest[];
+}
+
+export async function resolveJoinRequest(conversationId: string, userId: string, approve: boolean) {
+  const { error } = await supabase.rpc('resolve_join_request', { conv: conversationId, requester: userId, approve });
+  if (error) throw privacyError(error);
+}
+
+/** Link mời vào nhóm (trong mã QR và khi chia sẻ) */
+export function groupInviteLink(code: string) {
+  return `${WEB_URL}/join/${code}`;
+}
+
+/** Lấy mã nhóm từ nội dung QR / link (https://…/join/CODE) */
+export function parseGroupCode(data: string): string | null {
+  const m = data.trim().match(/join\/([A-Za-z0-9]{6,12})\/?$/);
+  return m ? m[1].toUpperCase() : null;
+}
+
+/** Bạn của các thành viên khác (nhóm ở mức "bạn chung" / "mở") → thêm được dù chưa là bạn của tôi */
+export async function fetchMutualCandidates(conversationId: string) {
+  const { data, error } = await supabase.rpc('group_mutual_candidates', { conv: conversationId });
+  if (error) {
+    if (error.code === 'PGRST202') return [];
+    throw error;
+  }
+  return ((data ?? []) as { id: string; username: string; display_name: string; avatar_url: string | null; mutual_count?: number }[]).map(
+    (r) => ({ ...r, mutual_count: Number(r.mutual_count ?? 0) })
+  );
 }

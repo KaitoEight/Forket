@@ -3,12 +3,13 @@ import { Image } from 'expo-image';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useCallback, useState } from 'react';
-import { ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Text } from '@/components/AppText';
 import { Avatar } from '@/components/Avatar';
 import { IconButton } from '@/components/IconButton';
+import { PostViewer } from '@/components/PostViewer';
 import { ScreenHeader } from '@/components/SettingsUI';
 import { colors, radius, statusBarStyle } from '@/constants/theme';
 import { useAuth } from '@/lib/auth';
@@ -24,7 +25,7 @@ import {
   type Relation,
 } from '@/services/friendService';
 import { timeAgo } from '@/services/postService';
-import { fetchPostsOf, groupVisits, type VisitedPlace } from '@/services/profileService';
+import { fetchPostsOf, groupVisits, type MyPost, type VisitedPlace } from '@/services/profileService';
 import { appAlert } from '@/lib/appAlert';
 import { handlePremiumError } from '@/lib/premium';
 import { askReport } from '@/lib/report';
@@ -68,7 +69,9 @@ export default function UserProfileScreen() {
   const [friendshipId, setFriendshipId] = useState<string | null>(null);
   const [blocked, setBlocked] = useState(false);
   const [visits, setVisits] = useState<VisitedPlace[]>([]);
-  const [postCount, setPostCount] = useState(0);
+  const [posts, setPosts] = useState<MyPost[]>([]);
+  const [viewerIndex, setViewerIndex] = useState<number | null>(null);
+  const { width } = useWindowDimensions();
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -89,7 +92,7 @@ export default function UserProfileScreen() {
     if (blk.status === 'fulfilled') setBlocked(blk.value);
     if (posts.status === 'fulfilled') {
       setVisits(groupVisits(posts.value));
-      setPostCount(posts.value.length);
+      setPosts(posts.value);
     }
   }, [id]);
 
@@ -195,6 +198,7 @@ export default function UserProfileScreen() {
   }
 
   const isFriend = relation === 'friends';
+  const tile = (width - 16 * 2 - 8 * 2) / 3;
   const canSeeActivity = isFriend && user.share_activity;
 
   const relationButton = () => {
@@ -269,7 +273,7 @@ export default function UserProfileScreen() {
         {canSeeActivity && (
           <View style={styles.stats}>
             <Stat value={visits.length} label="Quán đã đi" />
-            <Stat value={postCount} label="Món check-in" />
+            <Stat value={posts.length} label="Món check-in" />
           </View>
         )}
 
@@ -286,7 +290,20 @@ export default function UserProfileScreen() {
           <Notice icon="restaurant-outline" text="Chưa check-in quán nào." />
         ) : (
           <View style={styles.list}>
-            <Text style={styles.sectionTitle}>Quán đã đi</Text>
+            <Text style={styles.sectionTitle}>Món đã check-in</Text>
+            <View style={styles.grid}>
+              {posts.map((p, i) => (
+                <Pressable
+                  key={p.id}
+                  style={[styles.tile, { width: tile, height: tile * 1.2 }]}
+                  onPress={() => setViewerIndex(i)}
+                  accessibilityLabel={p.place ? `Xem món ở ${p.place.name}` : 'Xem món'}
+                >
+                  <Image source={{ uri: p.thumb_url ?? p.image_url }} style={StyleSheet.absoluteFill} contentFit="cover" transition={150} />
+                </Pressable>
+              ))}
+            </View>
+            <Text style={[styles.sectionTitle, styles.sectionGap]}>Quán đã đi</Text>
             {visits.map((v) => (
               <Pressable
                 key={v.id}
@@ -320,6 +337,16 @@ export default function UserProfileScreen() {
           </View>
         )}
       </ScrollView>
+
+      <PostViewer
+        posts={posts.map((p) => ({
+          ...p,
+          author: { id: user.id, username: user.username, display_name: user.display_name, avatar_url: user.avatar_url },
+        }))}
+        index={viewerIndex}
+        isMine={false}
+        onClose={() => setViewerIndex(null)}
+      />
     </View>
   );
 }
@@ -416,6 +443,9 @@ const styles = StyleSheet.create({
   noticeText: { color: colors.textMuted, fontSize: 14, textAlign: 'center', lineHeight: 20 },
   muted: { color: colors.textMuted, fontSize: 13 },
   list: { gap: 6 },
+  grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  tile: { borderRadius: 14, overflow: 'hidden', backgroundColor: colors.caramelSoft },
+  sectionGap: { marginTop: 14 },
   sectionTitle: { color: colors.textMuted, fontWeight: '700', fontSize: 13, textTransform: 'uppercase' },
   placeRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 8, borderRadius: 14 },
   pressed: { backgroundColor: colors.surface },

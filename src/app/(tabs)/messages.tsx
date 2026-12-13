@@ -302,5 +302,14 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  unreadText: { color: colors.onAccent, fontWeight: '800', fontSize: 12 },
+  // Căn giữa số cả trên Android (bỏ đệm font) + chữ trắng cố định trên nền cam
+  unreadText: {
+    color: '#FFFFFF',
+    fontWeight: '800',
+    fontSize: 12,
+    lineHeight: 14,
+    textAlign: 'center',
+    includeFontPadding: false,
+    textAlignVertical: 'center',
+  },
 });

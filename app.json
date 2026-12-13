@@ -135,7 +135,10 @@
       "expo-video",
       "@bacons/apple-targets",
       "./plugins/withGradleWorkers",
-      "./plugins/withMlKitDependencies"
+      "./plugins/withMlKitDependencies",
+      "expo-image",
+      "expo-status-bar",
+      "expo-web-browser"
     ],
     "experiments": {
       "typedRoutes": true,

@@ -19,6 +19,9 @@ declare
   v_conv uuid;
   v_msg uuid;
   v_game uuid;
+  v_place uuid;
+  v_conv2 uuid;
+  v_code text;
   st text;
   n int;
   denied boolean;
@@ -115,7 +118,7 @@ begin
   -- ======================================================
   -- "Muốn đi": chỉ chủ thấy
   execute 'reset role';
-  insert into public.places (name, lat, lng) values ('Quán thử RLS', 10.77, 106.7);
+  insert into public.places (name, location, lat, lng) values ('Quán thử RLS', 'POINT(106.7 10.77)', 10.77, 106.7);
   insert into public.wishlist (user_id, place_id) select b, id from public.places where name = 'Quán thử RLS';
   perform set_config('request.jwt.claims', json_build_object('sub', a, 'role', 'authenticated')::text, true);
   execute 'set local role authenticated';
@@ -274,6 +277,59 @@ begin
   exception when others then denied := true;
   end;
   if not denied then raise exception 'FAILED: vòng đã có kết quả vẫn quay lại được'; end if;
+
+  -- ======================================================
+  -- 5b. ĐÁNH GIÁ CHỈ CỦA BẠN BÈ + BẢO MẬT NHÓM (cần đã chạy 20261214000000_privacy_group_modes.sql)
+  -- ======================================================
+  execute 'reset role';
+  insert into public.places (name, location, lat, lng) values ('Quán đánh giá RLS', 'POINT(106.71 10.78)', 10.78, 106.71) returning id into v_place;
+  insert into public.reviews (place_id, user_id, rating) values (v_place, a, 5);
+
+  perform set_config('request.jwt.claims', json_build_object('sub', b, 'role', 'authenticated')::text, true);
+  execute 'set local role authenticated';
+  select count(*) into n from public.reviews where place_id = v_place;
+  if n <> 1 then raise exception 'FAILED: bạn bè phải thấy đánh giá của nhau (thấy %)', n; end if;
+
+  execute 'reset role';
+  perform set_config('request.jwt.claims', json_build_object('sub', c, 'role', 'authenticated')::text, true);
+  execute 'set local role authenticated';
+  select count(*) into n from public.reviews where place_id = v_place;
+  if n <> 0 then raise exception 'FAILED: người lạ thấy được đánh giá của người khác (thấy %)', n; end if;
+
+  -- Nhóm: A tạo với B, bật "open" → có mã; C (người lạ) vào bằng mã vẫn KHÔNG thấy đánh giá của A
+  execute 'reset role';
+  perform set_config('request.jwt.claims', json_build_object('sub', a, 'role', 'authenticated')::text, true);
+  execute 'set local role authenticated';
+  v_conv2 := public.create_group('RLS nhóm mở', array[b]);
+  perform public.set_group_privacy(v_conv2, 'open');
+  select invite_code into v_code from public.conversations where id = v_conv2;
+  if v_code is null then raise exception 'FAILED: nhóm mức open phải có mã mời'; end if;
+
+  execute 'reset role';
+  perform set_config('request.jwt.claims', json_build_object('sub', c, 'role', 'authenticated')::text, true);
+  execute 'set local role authenticated';
+  perform public.join_group_by_code(v_code);
+  select count(*) into n from public.conversation_members where conversation_id = v_conv2;
+  if n <> 3 then raise exception 'FAILED: người lạ vào nhóm mở bằng mã phải thành thành viên (có % người)', n; end if;
+  select count(*) into n from public.reviews where place_id = v_place;
+  if n <> 0 then raise exception 'FAILED: cùng nhóm chat mà không là bạn bè vẫn thấy đánh giá (thấy %)', n; end if;
+
+  -- Thành viên thường không đổi được bảo mật nhóm
+  denied := false;
+  begin
+    perform public.set_group_privacy(v_conv2, 'friends');
+  exception when others then denied := true;
+  end;
+  if not denied then raise exception 'FAILED: thành viên thường đổi được bảo mật nhóm'; end if;
+
+  -- Trưởng nhóm tắt "open" → mã cũ hết hiệu lực
+  execute 'reset role';
+  perform set_config('request.jwt.claims', json_build_object('sub', a, 'role', 'authenticated')::text, true);
+  execute 'set local role authenticated';
+  perform public.set_group_privacy(v_conv2, 'friends');
+  -- Mã bị xoá khỏi nhóm → link / QR cũ không còn dùng được
+  select invite_code into v_code from public.conversations where id = v_conv2;
+  if v_code is not null then raise exception 'FAILED: tắt chế độ mở mà mã mời vẫn còn'; end if;
 
   -- ======================================================
   -- 6. CHẶN NHAU

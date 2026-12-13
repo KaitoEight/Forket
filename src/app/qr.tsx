@@ -17,6 +17,7 @@ import { useAuth } from '@/lib/auth';
 import { mustOpenSettings, openAppSettings } from '@/lib/permissions';
 import { setupError } from '@/lib/setupError';
 import { findUserByCode } from '@/services/friendService';
+import { parseGroupCode } from '@/services/chatService';
 import { friendLink, parseFriendCode, resetFriendCode } from '@/services/profileService';
 import { appAlert } from '@/lib/appAlert';
 
@@ -250,6 +251,13 @@ function Scanner() {
 
   const onScanned = async ({ data }: BarcodeScanningResult) => {
     if (handled.current) return;
+    // QR mời vào nhóm chat → mở màn xem trước nhóm
+    const groupCode = parseGroupCode(data);
+    if (groupCode) {
+      handled.current = true;
+      router.replace({ pathname: '/join/[code]', params: { code: groupCode } });
+      return;
+    }
     const code = parseFriendCode(data);
     if (!code) return; // QR không phải của Forket → bỏ qua, quét tiếp
     handled.current = true;

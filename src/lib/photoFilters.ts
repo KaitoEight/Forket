@@ -114,10 +114,19 @@ export const DOODLES: { id: DoodleId; name: string; icon: string; free?: boolean
 /** Đường viền quanh món: các điểm theo vòng, toạ độ 0–1 theo cạnh ảnh */
 export type FoodOutline = { x: number; y: number }[];
 
-/** Toàn bộ chỉnh sửa của 1 ảnh: bộ lọc + độ mạnh (0–100) + các thanh chỉnh + nét vẽ quanh món */
-export type PhotoEdit = { filterId: string; strength: number; adjust: Adjustments; doodle: DoodleId };
+/** 1 nét vẽ tay: toạ độ 0–1 theo cạnh ảnh, bề dày theo tỉ lệ cạnh ảnh (miễn phí cho mọi người) */
+export type Stroke = { color: string; width: number; points: { x: number; y: number }[] };
 
-export const NO_EDIT: PhotoEdit = { filterId: 'none', strength: 100, adjust: NO_ADJUSTMENTS, doodle: 'none' };
+/** Toàn bộ chỉnh sửa của 1 ảnh: bộ lọc + độ mạnh (0–100) + các thanh chỉnh + nét vẽ quanh món + nét vẽ tay */
+export type PhotoEdit = {
+  filterId: string;
+  strength: number;
+  adjust: Adjustments;
+  doodle: DoodleId;
+  strokes: Stroke[];
+};
+
+export const NO_EDIT: PhotoEdit = { filterId: 'none', strength: 100, adjust: NO_ADJUSTMENTS, doodle: 'none', strokes: [] };
 
 /** Ma trận màu cuối cùng (null = không đổi màu). Tối viền vẽ riêng, không nằm trong ma trận. */
 export function editMatrix(edit: PhotoEdit): ColorMatrix | null {
@@ -139,7 +148,7 @@ export function vignetteAlpha(edit: PhotoEdit) {
 }
 
 export function isEdited(edit: PhotoEdit) {
-  return edit.filterId !== 'none' || edit.doodle !== 'none' || Object.values(edit.adjust).some((v) => v !== 0);
+  return edit.filterId !== 'none' || edit.doodle !== 'none' || edit.strokes.length > 0 || Object.values(edit.adjust).some((v) => v !== 0);
 }
 
 /** Ảnh đang dùng bộ lọc / thanh chỉnh / nét vẽ chỉ dành cho Premium? */
@@ -158,5 +167,6 @@ export function withoutPremium(edit: PhotoEdit): PhotoEdit {
     strength: edit.strength,
     adjust,
     doodle: DOODLES.find((d) => d.id === edit.doodle)?.free ? edit.doodle : 'none',
+    strokes: edit.strokes,
   };
 }

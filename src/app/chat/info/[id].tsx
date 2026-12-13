@@ -2,8 +2,10 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import * as ImagePicker from 'expo-image-picker';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
+import * as Clipboard from 'expo-clipboard';
 import { useCallback, useState } from 'react';
-import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Modal, Pressable, ScrollView, Share, StyleSheet, Switch, View } from 'react-native';
+import QRCode from 'react-native-qrcode-svg';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Text, TextInput } from '@/components/AppText';
@@ -17,14 +19,36 @@ import { confirmAction, showError } from '@/lib/confirm';
 import {
   addGroupMembers,
   fetchConversationInfo,
+  fetchGroupPrivacy,
+  fetchJoinRequests,
+  fetchMutualCandidates,
+  groupInviteLink,
   removeGroupMember,
   renameGroup,
+  resetGroupInvite,
+  resolveJoinRequest,
+  setGroupApproval,
   setGroupAvatar,
+  setGroupPrivacy,
   type ConversationInfo,
+  type GroupJoinMode,
+  type GroupPrivacy,
+  type JoinRequest,
 } from '@/services/chatService';
 import { fetchFriends } from '@/services/friendService';
 
 type Member = ConversationInfo['members'][number];
+
+const MODES: { mode: GroupJoinMode; icon: React.ComponentProps<typeof Ionicons>['name']; label: string; hint: string }[] = [
+  { mode: 'friends', icon: 'people-outline', label: 'Chỉ bạn bè', hint: 'Mỗi người chỉ thêm được bạn bè của chính mình.' },
+  {
+    mode: 'mutual',
+    icon: 'git-network-outline',
+    label: 'Bạn bè và bạn chung',
+    hint: 'Thêm được cả bạn của các thành viên khác trong nhóm.',
+  },
+  { mode: 'open', icon: 'link-outline', label: 'Mở cho người lạ', hint: 'Ai có link hoặc mã QR đều vào được nhóm.' },
+];
 
 export default function GroupInfoScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -41,11 +65,22 @@ export default function GroupInfoScreen() {
   const [picked, setPicked] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [avatarBusy, setAvatarBusy] = useState(false);
+  const [privacy, setPrivacy] = useState<GroupPrivacy>({ join_mode: 'friends', invite_code: null, requires_approval: false });
+  const [inviteOpen, setInviteOpen] = useState(false);
+  const [extra, setExtra] = useState<(Profile & { mutual_count: number })[]>([]);
+  const [requests, setRequests] = useState<JoinRequest[]>([]);
 
   const load = useCallback(async () => {
     if (!id) return;
     try {
-      setInfo(await fetchConversationInfo(id));
+      const [i, p, r] = await Promise.all([
+        fetchConversationInfo(id),
+        fetchGroupPrivacy(id).catch(() => null),
+        fetchJoinRequests(id).catch(() => []),
+      ]);
+      setInfo(i);
+      if (p) setPrivacy(p);
+      setRequests(r);
     } catch (e: any) {
       showError('Không tải được nhóm', e?.message ?? String(e));
     }
@@ -79,7 +114,9 @@ export default function GroupInfoScreen() {
 
   const isAdmin = info.members.some((m) => m.user_id === meId && m.role === 'admin');
   const memberSet = new Set(info.members.map((m) => m.user_id));
-  const candidates = friends.filter((f) => !memberSet.has(f.id));
+  const candidates = [...friends, ...extra.filter((x) => !friends.some((f) => f.id === x.id))].filter(
+    (f) => !memberSet.has(f.id)
+  );
 
   const run = async (action: () => Promise<void>) => {
     setBusy(true);
@@ -131,7 +168,42 @@ export default function GroupInfoScreen() {
     try {
       setFriends(await fetchFriends());
     } catch {}
+    // Nhóm "bạn chung" / "mở": gợi ý thêm bạn của các thành viên khác
+    if (privacy.join_mode !== 'friends') {
+      try {
+        setExtra(await fetchMutualCandidates(info.id));
+      } catch {}
+    } else {
+      setExtra([]);
+    }
   };
+
+  const pickMode = (mode: GroupJoinMode) => {
+    if (mode === privacy.join_mode) return;
+    const go = () => run(() => setGroupPrivacy(info.id, mode));
+    if (mode === 'open') {
+      confirmAction(
+        'Mở nhóm cho người lạ?',
+        'Ai có link hoặc mã QR của nhóm đều vào được và xem tin nhắn trong nhóm. Chỉ nên bật khi bạn thật sự cần.',
+        'Mở nhóm'
+      ).then((ok) => {
+        if (ok) go();
+      });
+    } else if (privacy.join_mode === 'open') {
+      confirmAction('Tắt link và mã QR?', 'Link và mã QR hiện tại sẽ hết hiệu lực. Thành viên đã vào vẫn ở lại.', 'Tắt').then(
+        (ok) => {
+          if (ok) go();
+        }
+      );
+    } else {
+      go();
+    }
+  };
+
+  const hints: Record<string, string> = {};
+  for (const x of extra) if (x.mutual_count > 0) hints[x.id] = `${x.mutual_count} bạn chung`;
+
+  const inviteLink = privacy.invite_code ? groupInviteLink(privacy.invite_code) : null;
 
   const kick = async (m: Member) => {
     const ok = await confirmAction(
@@ -208,6 +280,89 @@ export default function GroupInfoScreen() {
           )}
           <SettingsRow icon="person-add-outline" label="Thêm bạn bè vào nhóm" onPress={openAdd} last />
         </SettingsSection>
+
+        <SettingsSection title="Ai vào được nhóm">
+          {MODES.map((m, i) => {
+            const on = privacy.join_mode === m.mode;
+            return (
+              <Pressable
+                key={m.mode}
+                disabled={!isAdmin || busy}
+                onPress={() => pickMode(m.mode)}
+                style={({ pressed }) => [styles.modeRow, i < MODES.length - 1 && styles.border, pressed && styles.pressed]}
+                accessibilityRole="radio"
+                accessibilityState={{ selected: on, disabled: !isAdmin }}
+              >
+                <Ionicons name={m.icon} size={22} color={on ? colors.accent : colors.textMuted} />
+                <View style={styles.flex}>
+                  <Text style={[styles.modeLabel, on && styles.modeLabelOn]}>{m.label}</Text>
+                  <Text style={styles.modeHint}>{m.hint}</Text>
+                </View>
+                <Ionicons
+                  name={on ? 'radio-button-on' : 'radio-button-off'}
+                  size={22}
+                  color={on ? colors.accent : colors.textMuted}
+                />
+              </Pressable>
+            );
+          })}
+          {privacy.join_mode === 'open' && (
+            <SettingsRow
+              icon="shield-checkmark-outline"
+              label="Trưởng nhóm duyệt trước"
+              right={
+                <Switch
+                  value={privacy.requires_approval}
+                  disabled={!isAdmin || busy}
+                  onValueChange={(v) => run(() => setGroupApproval(info.id, v))}
+                  trackColor={{ true: colors.accent }}
+                />
+              }
+            />
+          )}
+          {privacy.join_mode === 'open' && inviteLink && (
+            <SettingsRow icon="qr-code-outline" label="Link và mã QR mời vào nhóm" onPress={() => setInviteOpen(true)} last />
+          )}
+        </SettingsSection>
+        {!isAdmin && <Text style={styles.adminNote}>Chỉ trưởng nhóm đổi được mục này.</Text>}
+
+        {isAdmin && requests.length > 0 && (
+          <SettingsSection title={`Đang chờ duyệt (${requests.length})`}>
+            {requests.map((r, i) => (
+              <View key={r.id} style={[styles.member, i < requests.length - 1 && styles.border]}>
+                <View style={styles.memberMain}>
+                  <Avatar name={r.display_name} seed={r.username} uri={r.avatar_url} size={40} />
+                  <View style={styles.flex}>
+                    <Text style={styles.memberName} numberOfLines={1}>
+                      {r.display_name}
+                    </Text>
+                    <Text style={styles.memberUser} numberOfLines={1}>
+                      @{r.username}
+                    </Text>
+                  </View>
+                </View>
+                <Pressable
+                  style={[styles.kickBtn, styles.rejectBtn]}
+                  disabled={busy}
+                  hitSlop={6}
+                  onPress={() => run(() => resolveJoinRequest(info.id, r.id, false))}
+                  accessibilityLabel={`Từ chối ${r.display_name}`}
+                >
+                  <Ionicons name="close" size={20} color={colors.danger} />
+                </Pressable>
+                <Pressable
+                  style={[styles.kickBtn, styles.approveBtn]}
+                  disabled={busy}
+                  hitSlop={6}
+                  onPress={() => run(() => resolveJoinRequest(info.id, r.id, true))}
+                  accessibilityLabel={`Duyệt ${r.display_name}`}
+                >
+                  <Ionicons name="checkmark" size={20} color={colors.onAccent} />
+                </Pressable>
+              </View>
+            ))}
+          </SettingsSection>
+        )}
 
         <SettingsSection title="Thành viên">
           {members.map((m, i) => {
@@ -288,6 +443,54 @@ export default function GroupInfoScreen() {
         </View>
       </Modal>
 
+      {/* Link + QR mời vào nhóm */}
+      <Modal visible={inviteOpen} transparent animationType="slide" onRequestClose={() => setInviteOpen(false)}>
+        <View style={styles.sheetBackdrop}>
+          <Pressable style={styles.flex} onPress={() => setInviteOpen(false)} />
+          <View style={[styles.sheet, styles.inviteSheet, { paddingBottom: insets.bottom + 16 }]}>
+            <Text style={styles.dialogTitle}>Mời vào “{info.name}”</Text>
+            {inviteLink && (
+              <View style={styles.qrBox}>
+                <QRCode value={inviteLink} size={200} color={colors.text} backgroundColor={colors.surface} />
+              </View>
+            )}
+            <Text style={styles.centerText} selectable>
+              {inviteLink}
+            </Text>
+            <View style={styles.dialogActions}>
+              <Pressable
+                style={styles.ghost}
+                onPress={async () => {
+                  if (inviteLink) await Clipboard.setStringAsync(inviteLink);
+                  showError('Đã sao chép', 'Dán link vào Zalo, Messenger… để mời người khác.');
+                }}
+              >
+                <Text style={styles.ghostText}>Sao chép</Text>
+              </Pressable>
+              {isAdmin && (
+                <Pressable
+                  style={styles.ghost}
+                  onPress={async () => {
+                    if (!(await confirmAction('Tạo mã mới?', 'Link và QR cũ sẽ không dùng được nữa.', 'Tạo mã mới'))) return;
+                    run(async () => {
+                      await resetGroupInvite(info.id);
+                    });
+                  }}
+                >
+                  <Text style={styles.ghostText}>Tạo mã mới</Text>
+                </Pressable>
+              )}
+              <Pressable
+                style={styles.primary}
+                onPress={() => inviteLink && Share.share({ message: `Vào nhóm “${info.name}” trên Forket: ${inviteLink}` })}
+              >
+                <Text style={styles.primaryText}>Chia sẻ</Text>
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
       {/* Thêm thành viên */}
       <Modal visible={adding} transparent animationType="slide" onRequestClose={() => setAdding(false)}>
         <View style={styles.sheetBackdrop}>
@@ -300,6 +503,7 @@ export default function GroupInfoScreen() {
                 selected={picked}
                 onToggle={(fid) => setPicked((l) => (l.includes(fid) ? l.filter((x) => x !== fid) : [...l, fid]))}
                 emptyText="Tất cả bạn bè của bạn đã ở trong nhóm."
+                hints={hints}
               />
             </ScrollView>
             <Pressable
@@ -366,6 +570,8 @@ const styles = StyleSheet.create({
   memberUser: { color: colors.textMuted, fontSize: 13, marginTop: 1 },
   adminChip: { backgroundColor: colors.caramelSoft, paddingHorizontal: 8, paddingVertical: 3, borderRadius: radius.pill },
   adminText: { color: colors.brown, fontSize: 12, fontWeight: '800' },
+  rejectBtn: { marginRight: 8 },
+  approveBtn: { backgroundColor: colors.accent },
   kickBtn: {
     width: 36,
     height: 36,
@@ -410,5 +616,12 @@ const styles = StyleSheet.create({
     maxHeight: '75%',
   },
   sheetList: { flexGrow: 0 },
+  modeRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 14, paddingVertical: 12 },
+  modeLabel: { color: colors.text, fontWeight: '700', fontSize: 15 },
+  modeLabelOn: { color: colors.accentText },
+  modeHint: { color: colors.textMuted, fontSize: 13, marginTop: 2 },
+  adminNote: { color: colors.textMuted, fontSize: 12, textAlign: 'center', marginTop: -14 },
+  inviteSheet: { alignItems: 'center', gap: 14 },
+  qrBox: { backgroundColor: colors.surface, padding: 16, borderRadius: radius.card },
   sheetBtn: { height: 50, marginTop: 6 },
 });

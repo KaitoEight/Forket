@@ -119,8 +119,10 @@ function isBigEmoji(text: string | null | undefined) {
   return t.length > 0 && t.length <= 12 && EMOJI_ONLY.test(t);
 }
 
+/** Giờ:phút tự định dạng (Intl trên Android hay trả về dạng lạ như "2 giờ 44") */
 function clock(iso: string) {
-  return new Date(iso).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
+  const d = new Date(iso);
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 }
 
 const WEEKDAYS = ['Chủ nhật', 'Thứ Hai', 'Thứ Ba', 'Thứ Tư', 'Thứ Năm', 'Thứ Sáu', 'Thứ Bảy'];
@@ -1244,6 +1246,7 @@ function Bubble({
             votes={votes}
             people={people}
             inviteAt={message.invite_at ?? null}
+            senderRating={message.place_rating ?? null}
             onVote={onVote}
           />
         ) : (
@@ -1281,11 +1284,11 @@ function Bubble({
               >
                 <Text style={[styles.bubbleText, mine && styles.bubbleTextMine]}>
                   {renderWithMentions(message.body, mentionNames, mine)}
-                  {/* Chừa chỗ ở cuối dòng cuối cho giờ (giờ thật nằm đè ở góc dưới) */}
-                  {/* Dấu cách thường ở đầu: thiếu chỗ thì chỉ giờ xuống dòng, không kéo theo chữ cuối */}
-                  {timeInside && <Text style={styles.timeSpacer}>{`   ${time}`}</Text>}
                 </Text>
-                {timeInside && <Text style={[styles.timeInside, mine && styles.timeInsideMine]}>{time}</Text>}
+                {/* Giờ gửi: chữ nhỏ, nằm hàng dưới, góc phải bong bóng */}
+                {timeInside && (
+                  <Text style={[styles.timeInline, mine && styles.timeInlineMine]}>{time}</Text>
+                )}
               </Pressable>
             ) : null}
           </>
@@ -1417,9 +1420,8 @@ const styles = StyleSheet.create({
   bigEmoji: { fontSize: 44, lineHeight: 54 },
   time: { color: colors.textMuted, fontSize: 12, marginHorizontal: 6, marginTop: 2 },
   // Giờ trong bong bóng: chữ trong suốt giữ chỗ + giờ thật đặt ở góc dưới bên phải
-  timeSpacer: { fontSize: 12, lineHeight: 21, color: 'transparent' },
-  timeInside: { position: 'absolute', right: 12, bottom: 8, fontSize: 12, lineHeight: 15, color: colors.textMuted },
-  timeInsideMine: { color: colors.onAccent, opacity: 0.75 },
+  timeInline: { alignSelf: 'flex-end', fontSize: 10, lineHeight: 12, marginTop: 2, color: colors.textMuted },
+  timeInlineMine: { color: colors.onAccent, opacity: 0.75 },
   seenRow: { flexDirection: 'row', alignItems: 'center', gap: 3, marginTop: 3, marginRight: 4 },
   seenText: { color: colors.textMuted, fontSize: 12, fontWeight: '600' },
   seenTextOn: { color: colors.accentText },

@@ -19,7 +19,7 @@ import { Avatar } from '@/components/Avatar';
 import { IconButton } from '@/components/IconButton';
 import { MustTryButton } from '@/components/MustTryButton';
 import { NotificationBell } from '@/components/NotificationBell';
-import { PhotoViewer } from '@/components/PhotoViewer';
+import { PostViewer } from '@/components/PostViewer';
 import { PlaceRow } from '@/components/PlaceRow';
 import { SHARE_ICON, ShareCardSheet, canShareCard, type ShareCardPost } from '@/components/ShareCardSheet';
 import { StarRating } from '@/components/StarRating';
@@ -30,6 +30,8 @@ import { usePlacesByIds } from '@/hooks/usePlacesByIds';
 import { useAuth } from '@/lib/auth';
 import { computeStreak, fetchCheckInDays, type Streak } from '@/services/diaryService';
 import { useMustTryIds } from '@/services/mustTryService';
+import { invalidatePlaceStats } from '@/services/placeStats';
+import { deleteMyReview } from '@/services/reviewService';
 import { countIncomingRequests } from '@/services/friendService';
 import { deletePost, timeAgo } from '@/services/postService';
 import {
@@ -87,17 +89,55 @@ export default function ProfileScreen() {
     }, [load])
   );
 
-  const confirmDelete = (post: MyPost) =>
+  const confirmDelete = (post: MyPost) => {
+    const remove = async (withReview: boolean) => {
+      try {
+        await deletePost(post);
+        if (withReview && post.place) {
+          await deleteMyReview(post.place.id);
+          setReviews((prev) => prev.filter((r) => r.place?.id !== post.place!.id));
+        }
+        setPosts((prev) => prev.filter((p) => p.id !== post.id));
+        setViewerIndex(null);
+      } catch (e: any) {
+        appAlert('Không xoá được', e?.message ?? String(e));
+      }
+    };
+
+    // Ảnh cuối của quán + tôi đã đánh giá quán đó → hỏi xoá luôn đánh giá (nếu không, quán vẫn hiện sao trên bản đồ)
+    const placeId = post.place?.id;
+    const isLast = !!placeId && !posts.some((p) => p.id !== post.id && p.place?.id === placeId);
+    const hasReview = !!placeId && reviews.some((r) => r.place?.id === placeId);
+    if (isLast && hasReview) {
+      appAlert(
+        'Xoá ảnh này?',
+        `Đây là ảnh cuối của bạn ở ${post.place?.name}. Bạn cũng đã đánh giá quán này, muốn xoá luôn đánh giá không?`,
+        [
+          { text: 'Thôi', style: 'cancel' },
+          { text: 'Chỉ xoá ảnh', onPress: () => remove(false) },
+          { text: 'Xoá ảnh và đánh giá', style: 'destructive', onPress: () => remove(true) },
+        ]
+      );
+      return;
+    }
     appAlert('Xoá ảnh này?', 'Ảnh, lời nhắn và cảm xúc trên ảnh sẽ bị xoá vĩnh viễn.', [
+      { text: 'Thôi', style: 'cancel' },
+      { text: 'Xoá', style: 'destructive', onPress: () => remove(false) },
+    ]);
+  };
+
+  const confirmDeleteReview = (r: MyReview) =>
+    appAlert('Xoá đánh giá?', `Đánh giá của bạn về ${r.place?.name ?? 'quán này'} sẽ bị xoá.`, [
       { text: 'Thôi', style: 'cancel' },
       {
         text: 'Xoá',
         style: 'destructive',
         onPress: async () => {
+          if (!r.place) return;
           try {
-            await deletePost(post);
-            setPosts((prev) => prev.filter((p) => p.id !== post.id));
-            setViewerIndex(null);
+            await deleteMyReview(r.place.id);
+            setReviews((prev) => prev.filter((x) => x.id !== r.id));
+            invalidatePlaceStats(r.place.id);
           } catch (e: any) {
             appAlert('Không xoá được', e?.message ?? String(e));
           }
@@ -298,6 +338,15 @@ export default function ProfileScreen() {
                     {r.place?.name ?? 'Quán đã xoá'}
                   </Text>
                   <Text style={styles.reviewTime}>{timeAgo(r.updated_at)}</Text>
+                  {r.place && (
+                    <Pressable
+                      hitSlop={10}
+                      accessibilityLabel="Xoá đánh giá"
+                      onPress={() => confirmDeleteReview(r)}
+                    >
+                      <Ionicons name="trash-outline" size={17} color={colors.danger} />
+                    </Pressable>
+                  )}
                 </View>
                 <StarRating value={r.rating} size={15} />
                 {r.comment ? <Text style={styles.reviewComment}>{r.comment}</Text> : null}
@@ -307,48 +356,40 @@ export default function ProfileScreen() {
         )}
       </ScrollView>
 
-      <PhotoViewer
-        photos={posts}
+      <PostViewer
+        posts={posts}
         index={viewerIndex}
+        isMine
         onClose={() => setViewerIndex(null)}
-        footer={(photo) => {
-          const post = posts.find((x) => x.id === photo.id);
-          if (!post) return null;
-          return (
-            <View style={styles.viewerFooter}>
-              <Text style={styles.viewerCaption} numberOfLines={2}>
-                {[post.place?.name, timeAgo(post.created_at)].filter(Boolean).join(' · ')}
-              </Text>
-              <View style={styles.viewerActions}>
-                {canShareCard && (
-                  <Pressable
-                    style={styles.viewerShare}
-                    onPress={() => {
-                      // Đóng bảng xem ảnh trước, để thẻ chia sẻ không bị nằm dưới Modal
-                      setViewerIndex(null);
-                      setTimeout(() => setSharePost(post), 300);
-                    }}
-                  >
-                    <Ionicons name={SHARE_ICON} size={18} color={colors.onAccent} />
-                    <Text style={styles.viewerBtnText}>Chia sẻ</Text>
-                  </Pressable>
-                )}
-                <Pressable
-                  style={styles.viewerDelete}
-                  accessibilityLabel="Xoá ảnh"
-                  onPress={() => {
-                    // Đóng bảng xem ảnh trước, để hộp xác nhận không bị nằm dưới Modal
-                    setViewerIndex(null);
-                    setTimeout(() => confirmDelete(post), 300);
-                  }}
-                >
-                  <Ionicons name="trash-outline" size={18} color="#fff" />
-                  <Text style={styles.viewerBtnText}>Xoá ảnh</Text>
-                </Pressable>
-              </View>
-            </View>
-          );
-        }}
+        footer={(post) => (
+          <View style={styles.viewerActions}>
+            {canShareCard && (
+              <Pressable
+                style={styles.viewerShare}
+                onPress={() => {
+                  // Đóng bảng xem ảnh trước, để thẻ chia sẻ không bị nằm dưới Modal
+                  setViewerIndex(null);
+                  setTimeout(() => setSharePost(post as MyPost), 300);
+                }}
+              >
+                <Ionicons name={SHARE_ICON} size={18} color={colors.onAccent} />
+                <Text style={styles.viewerBtnText}>Chia sẻ</Text>
+              </Pressable>
+            )}
+            <Pressable
+              style={styles.viewerDelete}
+              accessibilityLabel="Xoá ảnh"
+              onPress={() => {
+                // Đóng bảng xem ảnh trước, để hộp xác nhận không bị nằm dưới Modal
+                setViewerIndex(null);
+                setTimeout(() => confirmDelete(post as MyPost), 300);
+              }}
+            >
+              <Ionicons name="trash-outline" size={18} color="#fff" />
+              <Text style={styles.viewerBtnText}>Xoá ảnh</Text>
+            </Pressable>
+          </View>
+        )}
       />
 
       <ShareCardSheet post={sharePost} onClose={() => setSharePost(null)} />
@@ -508,9 +549,7 @@ const styles = StyleSheet.create({
   reviewComment: { color: colors.text, fontSize: 14, lineHeight: 20 },
   empty: { alignItems: 'center', gap: 8, paddingVertical: 32 },
   emptyText: { color: colors.textMuted, fontSize: 14, textAlign: 'center', lineHeight: 20 },
-  viewerFooter: { gap: 10, alignItems: 'flex-start' },
-  viewerCaption: { color: colors.onPhoto, fontSize: 15, fontWeight: '700' },
-  viewerActions: { flexDirection: 'row', gap: 10 },
+  viewerActions: { flexDirection: 'row', gap: 10, alignSelf: 'stretch', paddingHorizontal: 24 },
   viewerShare: {
     flexDirection: 'row',
     alignItems: 'center',

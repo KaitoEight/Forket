@@ -15,7 +15,8 @@ export type NotificationType =
   | 'mention'
   | 'mention_all'
   | 'bill_item'
-  | 'comment';
+  | 'comment'
+  | 'group_join_request';
 
 export type AppNotification = {
   id: string;
@@ -135,6 +136,12 @@ export function describeNotification(n: AppNotification): { text: string; icon: 
         icon: 'people-circle',
         tint: 'accent',
       };
+    case 'group_join_request':
+      return {
+        text: `${who} xin vào nhóm${n.data?.name ? ` “${n.data.name}”` : ''}`,
+        icon: 'person-add',
+        tint: 'caramel',
+      };
     case 'mention':
       return { text: `${who} đã nhắc đến bạn${preview}`, icon: 'at', tint: 'accent' };
     case 'mention_all':
@@ -164,6 +171,9 @@ export function openNotification(n: AppNotification) {
     case 'reaction':
     case 'comment':
       router.navigate('/feed');
+      return;
+    case 'group_join_request':
+      if (n.conversation_id) router.push({ pathname: '/chat/info/[id]', params: { id: n.conversation_id } });
       return;
     case 'group_added':
     case 'mention':
