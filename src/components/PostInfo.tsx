@@ -1,14 +1,16 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { router } from 'expo-router';
+import { useState, type ComponentProps, type ReactNode } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 
 import { Text } from '@/components/AppText';
 import { Avatar } from '@/components/Avatar';
-import { MustTryButton } from '@/components/MustTryButton';
-import { PlaceRatingChip } from '@/components/PlaceRatingChip';
-import { colors, radius } from '@/constants/theme';
+import { colors, radius, shadowSm } from '@/constants/theme';
 import { formatMoney } from '@/lib/money';
+import { toggleMustTry, useMustTryIds } from '@/services/mustTryService';
 import { timeAgo } from '@/services/postService';
+
+type IconName = ComponentProps<typeof Ionicons>['name'];
 
 export type PostInfoData = {
   created_at: string;
@@ -19,113 +21,216 @@ export type PostInfoData = {
 };
 
 /**
- * Phần thông tin dưới 1 ảnh check-in (dùng ở Bảng tin và khi xem ảnh trong hồ sơ người khác):
- * người đăng · quán (bấm → bản đồ), thời gian, món + giá, nút lưu quán vào Yêu thích.
- * `onDark` = đặt trên nền tối (trình xem ảnh toàn màn hình) → chữ sáng + hiện số sao quán.
+ * Phần thông tin dưới 1 ảnh check-in (Bảng tin và trình xem ảnh trong hồ sơ):
+ * người đăng · quán · thời gian · món + giá, và nút lưu quán vào Yêu thích (bên phải).
+ * Cả 3 chip cùng kích thước, kiểu chữ; chỉ khác nhau ở khả năng bấm:
+ * bấm được → nền xanh nhạt, chữ xanh, có mũi tên ›; chỉ là chữ → nền trung tính, viền mảnh, chữ xám.
  */
 export function PostInfo({
   post,
   isMine,
-  onDark,
   onOpenPlace,
+  trailing,
 }: {
   post: PostInfoData;
   isMine: boolean;
-  onDark?: boolean;
-  /** Gọi trước khi chuyển sang bản đồ (VD: đóng trình xem ảnh) */
+  /** Gọi trước khi chuyển sang bản đồ / hồ sơ (VD: đóng trình xem ảnh) */
   onOpenPlace?: () => void;
+  /** Nút thêm cạnh nút tim (VD: "…") */
+  trailing?: ReactNode;
 }) {
-  const authorName = isMine ? 'Bạn' : (post.author?.display_name ?? 'Ai đó');
-  const text = onDark ? styles.onDarkText : null;
+  const author = post.author;
+  const authorTappable = !!author && !isMine;
   return (
-    <View style={[styles.wrap, onDark && styles.flush]}>
+    <View style={styles.wrap}>
       <View style={styles.row}>
-        <View style={styles.flex}>
-          <View style={styles.top}>
-            <Pressable
-              style={styles.authorLink}
-              disabled={!post.author || isMine}
-              onPress={() => {
-                if (!post.author) return;
-                onOpenPlace?.();
-                router.push({ pathname: '/user/[id]', params: { id: post.author.id } });
-              }}
-            >
-              {post.author && (
-                <Avatar name={post.author.display_name} seed={post.author.username} uri={post.author.avatar_url} size={24} />
-              )}
-              <Text style={[styles.author, text]} numberOfLines={1}>
-                {authorName}
-              </Text>
-            </Pressable>
-            {post.place ? (
-              <>
-                <Text style={styles.dot}>·</Text>
-                <Pressable
-                  style={styles.placeLink}
-                  hitSlop={6}
-                  accessibilityRole="link"
-                  accessibilityLabel={`Xem ${post.place.name} trên bản đồ`}
-                  onPress={() => {
-                    const placeId = post.place?.id;
-                    if (!placeId) return;
+        <View style={styles.chips}>
+          <Chip
+            label={isMine ? 'Bạn' : (author?.display_name ?? 'Ai đó')}
+            avatar={author && !isMine ? author : null}
+            onPress={
+              authorTappable
+                ? () => {
                     onOpenPlace?.();
-                    router.navigate({ pathname: '/', params: { focusPlace: placeId } });
-                  }}
-                >
-                  <Ionicons name="location" size={14} color={onDark ? colors.caramelSoft : colors.accent} />
-                  <Text style={[styles.placeName, onDark && styles.placeNameOnDark]} numberOfLines={1}>
-                    {post.place.name}
-                  </Text>
-                </Pressable>
-              </>
-            ) : null}
-          </View>
-          {/* Thời gian đăng nằm dòng dưới, thẳng hàng với tên */}
-          <Text style={[styles.time, onDark && styles.timeOnDark]}>{timeAgo(post.created_at)}</Text>
+                    router.push({ pathname: '/user/[id]', params: { id: author!.id } });
+                  }
+                : undefined
+            }
+          />
+          {post.place ? (
+            <Chip
+              icon="location"
+              label={post.place.name}
+              accessibilityLabel={`Xem ${post.place.name} trên bản đồ`}
+              onPress={() => {
+                const placeId = post.place?.id;
+                if (!placeId) return;
+                onOpenPlace?.();
+                router.navigate({ pathname: '/', params: { focusPlace: placeId } });
+              }}
+            />
+          ) : null}
+          <Chip icon="time-outline" label={timeAgo(post.created_at)} />
         </View>
-        {post.place && <MustTryButton placeId={post.place.id} compact />}
+        <View style={styles.actions}>
+          {post.place && <SaveHeart placeId={post.place.id} />}
+          {trailing}
+        </View>
       </View>
 
-      {(post.dish || (onDark && post.place)) && (
-        <View style={styles.extras}>
-          {post.dish ? (
-            <View style={styles.dishChip}>
-              <Text style={styles.dishText} numberOfLines={1}>
-                🍽️ {post.dish}
-                {post.price ? ` · ${formatMoney(post.price)}` : ''}
-              </Text>
-            </View>
-          ) : null}
-          {onDark && post.place && <PlaceRatingChip placeId={post.place.id} />}
+      {post.dish ? (
+        <View style={styles.dishChip}>
+          <Text style={styles.dishText} numberOfLines={1}>
+            🍽️ {post.dish}
+            {post.price ? ` · ${formatMoney(post.price)}` : ''}
+          </Text>
         </View>
-      )}
+      ) : null}
     </View>
   );
 }
 
+function Chip({
+  label,
+  icon,
+  avatar,
+  onPress,
+  accessibilityLabel,
+}: {
+  label: string;
+  icon?: IconName;
+  avatar?: { display_name: string; username: string; avatar_url?: string | null } | null;
+  onPress?: () => void;
+  accessibilityLabel?: string;
+}) {
+  const tappable = !!onPress;
+  const tint = tappable ? colors.accentText : colors.textMuted;
+  const content = (
+    <>
+      {avatar ? (
+        <Avatar name={avatar.display_name} seed={avatar.username} uri={avatar.avatar_url} size={18} />
+      ) : icon ? (
+        <Ionicons name={icon} size={13} color={tint} />
+      ) : null}
+      <Text style={[styles.chipText, { color: tint }]} numberOfLines={1}>
+        {label}
+      </Text>
+      {tappable && <Ionicons name="chevron-forward" size={12} color={tint} />}
+    </>
+  );
+  if (!tappable) return <View style={[styles.chip, styles.chipStatic]}>{content}</View>;
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel ?? label}
+      hitSlop={4}
+      onPress={onPress}
+      style={({ pressed }) => [styles.chip, styles.chipTap, pressed && styles.pressed]}
+    >
+      {content}
+    </Pressable>
+  );
+}
+
+/** Nút icon hơi bầu dục, nhỏ gọn — dùng chung cho nút tim và nút "…" cạnh nhau */
+export function PostActionButton({
+  icon,
+  color,
+  active,
+  label,
+  onPress,
+  disabled,
+}: {
+  icon: IconName;
+  color: string;
+  active?: boolean;
+  label: string;
+  onPress: () => void;
+  disabled?: boolean;
+}) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      accessibilityState={{ selected: active }}
+      hitSlop={6}
+      disabled={disabled}
+      onPress={onPress}
+      style={({ pressed }) => [styles.action, active && styles.actionOn, pressed && styles.pressed]}
+    >
+      <Ionicons name={icon} size={19} color={color} />
+    </Pressable>
+  );
+}
+
+/** Lưu quán vào Yêu thích: tim rỗng xám → tim đặc đỏ trên nền đỏ nhạt khi đã lưu */
+function SaveHeart({ placeId }: { placeId: string }) {
+  const on = useMustTryIds().has(placeId);
+  const [busy, setBusy] = useState(false);
+  return (
+    <PostActionButton
+      icon={on ? 'heart' : 'heart-outline'}
+      color={on ? colors.danger : colors.textMuted}
+      active={on}
+      label={on ? 'Bỏ khỏi Yêu thích' : 'Lưu vào Yêu thích'}
+      disabled={busy}
+      onPress={async () => {
+        setBusy(true);
+        try {
+          await toggleMustTry(placeId);
+        } catch {}
+        setBusy(false);
+      }}
+    />
+  );
+}
+
+const CHIP_HEIGHT = 30;
+
 const styles = StyleSheet.create({
-  wrap: { alignSelf: 'stretch', paddingHorizontal: 24, gap: 6 },
-  flush: { paddingHorizontal: 0 },
-  row: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  flex: { flex: 1, gap: 2 },
-  top: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  authorLink: { flexDirection: 'row', alignItems: 'center', gap: 6, flexShrink: 1 },
-  author: { color: colors.text, fontWeight: '800', fontSize: 15, flexShrink: 0, maxWidth: 140 },
-  onDarkText: { color: '#FFFFFF' },
-  placeLink: { flexDirection: 'row', alignItems: 'center', gap: 4, flexShrink: 1 },
-  placeName: { color: colors.accent, fontWeight: '700', fontSize: 15, flexShrink: 1, textDecorationLine: 'underline' },
-  placeNameOnDark: { color: colors.caramelSoft },
-  dot: { color: colors.textMuted },
-  time: { color: colors.textMuted, fontSize: 13, marginLeft: 30 },
-  timeOnDark: { color: 'rgba(255,255,255,0.75)' },
-  extras: { flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' },
-  dishChip: {
+  wrap: { alignSelf: 'stretch', paddingHorizontal: 24, gap: 8 },
+  row: { flexDirection: 'row', alignItems: 'flex-start', gap: 10 },
+  chips: { flex: 1, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6 },
+  actions: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  chip: {
+    height: CHIP_HEIGHT,
+    maxWidth: '100%',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 10,
+    borderRadius: CHIP_HEIGHT / 2,
+  },
+  chipTap: { backgroundColor: colors.accentSoft },
+  chipStatic: { backgroundColor: colors.surface, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border },
+  chipText: {
     flexShrink: 1,
+    fontSize: 13,
+    lineHeight: 16,
+    fontWeight: '600',
+    includeFontPadding: false,
+    textAlignVertical: 'center',
+  },
+  pressed: { opacity: 0.7 },
+  action: {
+    width: 42,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: colors.surface,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.border,
+    alignItems: 'center',
+    justifyContent: 'center',
+    ...shadowSm,
+  },
+  actionOn: { backgroundColor: colors.dangerSoft, borderColor: colors.dangerSoft },
+  dishChip: {
+    alignSelf: 'flex-start',
     backgroundColor: colors.caramelSoft,
     borderRadius: radius.pill,
     paddingHorizontal: 12,
-    paddingVertical: 6,
+    height: CHIP_HEIGHT,
+    justifyContent: 'center',
   },
-  dishText: { color: colors.brown, fontWeight: '700', fontSize: 14 },
+  dishText: { color: colors.brown, fontWeight: '600', fontSize: 13, lineHeight: 16, includeFontPadding: false },
 });

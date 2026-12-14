@@ -11,6 +11,7 @@ import {
   Platform,
   Pressable,
   ScrollView,
+  type ScrollViewInstance,
   StyleSheet,
   useWindowDimensions,
   View,
@@ -97,7 +98,10 @@ export default function MapScreen() {
   const { height: windowHeight } = useWindowDimensions();
   const { session, profile } = useAuth();
   const meId = session?.user.id;
-  const params = useLocalSearchParams<{ focusPlace?: string; lat?: string; lng?: string }>();
+  const params = useLocalSearchParams<{ focusPlace?: string; lat?: string; lng?: string; review?: string; reviewId?: string }>();
+  // Đi từ hồ sơ → "Xem / Sửa đánh giá": mở thẻ quán rồi cuộn tới phần đánh giá (và mở ô sửa)
+  const [reviewIntent, setReviewIntent] = useState<{ placeId: string; editId: string | null } | null>(null);
+  const cardScroll = useRef<ScrollViewInstance>(null);
 
   const [cardHeight, setCardHeight] = useState(0);
   const mapRef = useRef<FoodMapHandle>(null);
@@ -278,17 +282,29 @@ export default function MapScreen() {
     if (!id) return;
     const lat = Number(params.lat);
     const lng = Number(params.lng);
+    const review = params.review;
+    const reviewId = params.reviewId;
     if (Number.isFinite(lat) && Number.isFinite(lng)) mapRef.current?.focus(lat, lng, FOCUS_ZOOM, CARD_OFFSET);
     fetchPlacesByIds([id])
       .then(([p]) => {
         if (!p) return;
+        setReviewIntent(review ? { placeId: id, editId: review === 'edit' ? (reviewId ?? 'new') : null } : null);
         addPlaces([p]);
         openPlace(p);
       })
       .catch((e) => console.warn('Không mở được quán:', e));
-    router.setParams({ focusPlace: undefined, lat: undefined, lng: undefined });
+    router.setParams({ focusPlace: undefined, lat: undefined, lng: undefined, review: undefined, reviewId: undefined });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [params.focusPlace]);
+
+  // Có yêu cầu xem đánh giá và thẻ quán đó đã mở → cuộn xuống phần đánh giá
+  const intentPlace = reviewIntent?.placeId;
+  const openedId = selected?.id;
+  useEffect(() => {
+    if (!intentPlace || intentPlace !== openedId) return;
+    const t = setTimeout(() => cardScroll.current?.scrollToEnd({ animated: true }), 700);
+    return () => clearTimeout(t);
+  }, [intentPlace, openedId]);
 
   // Tìm quán trên toàn bộ dữ liệu (đợi ngừng gõ 300ms)
   useEffect(() => {
@@ -579,6 +595,8 @@ export default function MapScreen() {
     [profile, friends]
   );
   const peopleById = useMemo(() => new Map(peopleList.map((p) => [p.id, p])), [peopleList]);
+  // Chừa chỗ cho nút … / × ở cuối dòng tên quán (mỗi nút 44px)
+  const headerBtnsWidth = (perm && (perm.can_edit_tags || perm.is_owner) ? 2 : 1) * 44 + 8;
   const visitorsOfSelected = selected && visitedBy ? [...(visitedBy.get(selected.id) ?? [])] : [];
 
   const topVisited = useMemo(
@@ -777,7 +795,7 @@ export default function MapScreen() {
                 )}
               </Pressable>
               <View style={styles.flex}>
-                <Text style={styles.placeName} numberOfLines={1}>
+                <Text style={[styles.placeName, { paddingRight: headerBtnsWidth }]} numberOfLines={1}>
                   {selected.name}
                 </Text>
                 <View style={styles.ratingLine}>
@@ -793,9 +811,10 @@ export default function MapScreen() {
                   )}
                 </View>
                 <Text style={styles.placeMeta} numberOfLines={1}>
-                  {[distance, `${selected.post_count} ảnh`, selected.address].filter(Boolean).join(' · ')}
+                  {[distance, selected.address].filter(Boolean).join(' · ')}
                 </Text>
               </View>
+              {/* Nút … và × cùng hàng với tên quán, bên phải */}
               <View style={styles.cardHeaderBtns}>
                 {perm && (perm.can_edit_tags || perm.is_owner) && (
                   <IconButton icon="ellipsis-horizontal" label="Quản lý quán" subtle size={18} onPress={() => placeMenu(selected)} />
@@ -807,19 +826,10 @@ export default function MapScreen() {
             {/* Hành động chính: luôn thấy ngay, không phải cuộn */}
             <View style={styles.cardActions}>
               <Pressable
-                style={({ pressed }) => [styles.actionBtn, styles.checkinBtn, pressed && styles.actionPressed]}
-                onPress={() =>
-                  router.push({ pathname: '/camera', params: { placeId: selected.id, placeName: selected.name } })
-                }
-              >
-                <Ionicons name="camera" size={18} color={colors.onAccent} />
-                <Text style={styles.actionText}>Check-in</Text>
-              </Pressable>
-              <Pressable
                 style={({ pressed }) => [styles.actionBtn, styles.directionsBtn, pressed && styles.actionPressed]}
                 onPress={() => openDirections(selected)}
               >
-                <Ionicons name="navigate" size={17} color={colors.accentText} />
+                <Ionicons name="trail-sign" size={19} color={colors.accentText} />
                 <Text style={[styles.actionText, styles.directionsText]}>Chỉ đường</Text>
               </Pressable>
               <MustTryButton placeId={selected.id} compact tile />
@@ -828,11 +838,15 @@ export default function MapScreen() {
                 accessibilityLabel="Gửi vào chat"
                 onPress={() => router.push({ pathname: '/share-place', params: { placeId: selected.id } })}
               >
-                <Ionicons name="paper-plane" size={19} color={colors.caramelText} />
+                <Ionicons name="arrow-redo" size={22} color={colors.caramelText} />
               </Pressable>
             </View>
 
-            <ScrollView contentContainerStyle={[styles.cardBody, { paddingBottom: 16 }]} keyboardShouldPersistTaps="handled">
+            <ScrollView
+              ref={cardScroll}
+              contentContainerStyle={[styles.cardBody, { paddingBottom: 16 }]}
+              keyboardShouldPersistTaps="handled"
+            >
               {(selected.tags.length > 0 || perm?.can_edit_tags) && (
                 <View style={styles.tagRow}>
                   {selected.tags.map((t) => (
@@ -945,6 +959,8 @@ export default function MapScreen() {
                 placeId={selected.id}
                 meId={meId}
                 onStatsChange={(avg, count) => updateRating(selected.id, avg, count)}
+                autoEditId={reviewIntent?.placeId === selected.id ? reviewIntent.editId : null}
+                onAutoEditDone={() => setReviewIntent((cur) => (cur?.placeId === selected.id ? { ...cur, editId: null } : cur))}
               />
             </ScrollView>
           </View>
@@ -1260,7 +1276,8 @@ const styles = StyleSheet.create({
     backgroundColor: colors.border,
     marginBottom: 2,
   },
-  cardHeaderBtns: { flexDirection: 'row', gap: 8, alignSelf: 'flex-start' },
+  // Ngang hàng với dòng tên quán (cao 24px, nút 44px → lệch lên 10px để tâm nút trùng tâm dòng tên)
+  cardHeaderBtns: { position: 'absolute', right: 12, top: -10, flexDirection: 'row', alignItems: 'center', gap: 4 },
   cardThumb: {
     width: 64,
     height: 64,
@@ -1280,8 +1297,8 @@ const styles = StyleSheet.create({
     borderRadius: 8,
   },
   cardThumbBadgeText: { color: colors.onCaramel, fontSize: 12, fontWeight: '800' },
-  cardActions: { flexDirection: 'row', gap: 8, paddingHorizontal: 16 },
-  cardBody: { gap: 14 },
+  cardActions: { flexDirection: 'row', gap: 10, paddingHorizontal: 16, marginTop: 4 },
+  cardBody: { gap: 14, paddingTop: 6 },
   ratingLine: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 4 },
   ratingText: { color: colors.text, fontWeight: '700', fontSize: 13 },
   cardHeader: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16 },
@@ -1302,10 +1319,10 @@ const styles = StyleSheet.create({
     gap: 4,
     backgroundColor: colors.caramelSoft,
     paddingHorizontal: 10,
-    paddingVertical: 4,
+    minHeight: 28,
     borderRadius: radius.pill,
   },
-  tagText: { color: colors.brown, fontSize: 12, fontWeight: '700' },
+  tagText: { color: colors.brown, fontSize: 12, lineHeight: 16, fontWeight: '700', includeFontPadding: false },
   tagAdd: { backgroundColor: colors.accentSoft },
   tagAddText: { color: colors.accentText },
   visitors: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 16 },
@@ -1339,8 +1356,7 @@ const styles = StyleSheet.create({
     height: 48,
     borderRadius: radius.md,
   },
-  checkinBtn: { flex: 1.15, backgroundColor: colors.accent },
-  directionsBtn: { flex: 1, backgroundColor: colors.accentSoft },
+  directionsBtn: { flex: 1, backgroundColor: colors.accentSoft, paddingHorizontal: 18 },
   directionsText: { color: colors.accentText },
   actionTile: {
     width: 48,

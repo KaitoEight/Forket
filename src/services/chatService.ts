@@ -240,7 +240,7 @@ export async function sendPlaceMessage(
   // Tự đính kèm đánh giá của tôi cho quán này (nếu có) → người nhận thấy dù không là bạn bè
   if (rating === undefined) {
     const me = await requireUserId();
-    const { data } = await supabase.from('reviews').select('rating').eq('place_id', placeId).eq('user_id', me).maybeSingle();
+    const { data } = await supabase.from('reviews').select('rating').eq('place_id', placeId).eq('user_id', me).order('updated_at', { ascending: false }).limit(1).maybeSingle();
     rating = (data as { rating?: number } | null)?.rating ?? null;
   }
   if (rating) row.place_rating = rating;

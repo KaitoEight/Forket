@@ -33,6 +33,7 @@ import { useVerticalSwipe } from '@/hooks/useVerticalSwipe';
 import { mustOpenSettings, openAppSettings } from '@/lib/permissions';
 import {
   contributeNewPlace,
+  setPlaceInfo,
   fetchNearbyRecommendations,
   findDuplicatePlace,
   getCurrentLocationAndAddress,
@@ -105,6 +106,7 @@ export default function CameraScreen() {
   );
   const [newPlaceName, setNewPlaceName] = useState('');
   const [newPlaceTags, setNewPlaceTags] = useState<string[]>([]);
+  const [newPlaceHours, setNewPlaceHours] = useState('');
   const [rating, setRating] = useState(0);
   const [dish, setDish] = useState('');
   const [priceText, setPriceText] = useState('');
@@ -334,11 +336,16 @@ export default function CameraScreen() {
           newPlaceTags
         );
         placeId = created.id;
+        // Giờ mở cửa là tuỳ chọn; lưu lỗi (vd server chưa bật) không làm hỏng lần check-in
+        if (newPlaceHours.trim()) {
+          await setPlaceInfo(created.id, { open_hours: newPlaceHours.trim(), price_level: null }).catch(() => {});
+        }
         const added = { id: created.id, name: created.name, distance_meters: 0 };
         setNearby((prev) => [added, ...prev]);
         setChoice({ kind: 'existing', place: added });
         setNewPlaceName('');
         setNewPlaceTags([]);
+        setNewPlaceHours('');
       }
 
       // Video: ảnh bìa = khung hình đầu. Ảnh: áp bộ lọc + chỉnh sửa
@@ -662,6 +669,18 @@ export default function CameraScreen() {
                 />
               )}
               {choice?.kind === 'new' && <TagPicker compact value={newPlaceTags} onChange={setNewPlaceTags} />}
+              {choice?.kind === 'new' && (
+                <TextInput
+                  style={styles.newPlaceInput}
+                  value={newPlaceHours}
+                  onChangeText={setNewPlaceHours}
+                  placeholder="Giờ mở cửa (không bắt buộc), vd 06:00 – 21:00"
+                  placeholderTextColor={colors.textMuted}
+                  maxLength={80}
+                  returnKeyType="done"
+                  submitBehavior="blurAndSubmit"
+                />
+              )}
               {choice && (
                 <View style={styles.dishRow}>
                   <TextInput

@@ -1,5 +1,6 @@
 import { requireUserId } from '../lib/auth';
 import { cleanText } from '../lib/profanity';
+import { setupError } from '../lib/setupError';
 import { supabase } from '../lib/supabase';
 import { invalidatePlaceStats } from './placeStats';
 
@@ -26,30 +27,47 @@ export async function fetchReviews(placeId: string): Promise<Review[]> {
   return (data ?? []) as unknown as Review[];
 }
 
-/** Viết / sửa đánh giá của tôi cho quán (mỗi người 1 đánh giá / quán) */
-export async function saveReview(placeId: string, rating: number, comment?: string | null) {
+/**
+ * Viết đánh giá mới (không có reviewId) hoặc sửa 1 đánh giá của tôi (có reviewId).
+ * Mỗi người viết được nhiều đánh giá cho 1 quán (tối đa 10).
+ */
+export async function saveReview(placeId: string, rating: number, comment?: string | null, reviewId?: string) {
   const userId = await requireUserId();
-  const row: Record<string, unknown> = {
-    place_id: placeId,
-    user_id: userId,
-    rating,
-    updated_at: new Date().toISOString(),
-  };
-  // Chấm sao nhanh lúc đăng ảnh (comment = undefined) → giữ nguyên bình luận cũ
-  if (comment !== undefined) row.comment = cleanText(comment ?? '').trim() || null;
+  const cleaned = comment === undefined ? undefined : cleanText(comment ?? '').trim() || null;
+  if (reviewId) {
+    const patch: Record<string, unknown> = { rating, updated_at: new Date().toISOString() };
+    if (cleaned !== undefined) patch.comment = cleaned;
+    const { error } = await supabase.from('reviews').update(patch).eq('id', reviewId).eq('user_id', userId);
+    if (error) throw error;
+  } else {
+    const { error } = await supabase
+      .from('reviews')
+      .insert({ place_id: placeId, user_id: userId, rating, comment: cleaned ?? null });
+    if (error) {
+      // Server chưa bỏ ràng buộc "1 đánh giá / quán"
+      if (error.code === '23505') {
+        throw setupError(
+          'Server chưa cho viết nhiều đánh giá: hãy chạy file SQL 20261214020000_multi_reviews.sql trong Supabase.'
+        );
+      }
+      throw error;
+    }
+  }
+  invalidatePlaceStats(placeId);
+}
 
-  const { error } = await supabase.from('reviews').upsert(row, { onConflict: 'place_id,user_id' });
+/** Xoá 1 đánh giá của tôi */
+export async function deleteReview(reviewId: string, placeId: string) {
+  const userId = await requireUserId();
+  const { error } = await supabase.from('reviews').delete().eq('id', reviewId).eq('user_id', userId);
   if (error) throw error;
   invalidatePlaceStats(placeId);
 }
 
+/** Xoá mọi đánh giá của tôi ở 1 quán */
 export async function deleteMyReview(placeId: string) {
   const userId = await requireUserId();
-  const { error } = await supabase
-    .from('reviews')
-    .delete()
-    .eq('place_id', placeId)
-    .eq('user_id', userId);
+  const { error } = await supabase.from('reviews').delete().eq('place_id', placeId).eq('user_id', userId);
   if (error) throw error;
   invalidatePlaceStats(placeId);
 }

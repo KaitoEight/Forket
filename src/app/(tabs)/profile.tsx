@@ -21,7 +21,7 @@ import { MustTryButton } from '@/components/MustTryButton';
 import { NotificationBell } from '@/components/NotificationBell';
 import { PostViewer } from '@/components/PostViewer';
 import { PlaceRow } from '@/components/PlaceRow';
-import { SHARE_ICON, ShareCardSheet, canShareCard, type ShareCardPost } from '@/components/ShareCardSheet';
+import { ShareCardSheet, canShareCard, type ShareCardPost } from '@/components/ShareCardSheet';
 import { StarRating } from '@/components/StarRating';
 import { EmptyArt } from '@/components/EmptyArt';
 import { TabHeader } from '@/components/TabHeader';
@@ -31,7 +31,7 @@ import { useAuth } from '@/lib/auth';
 import { computeStreak, fetchCheckInDays, type Streak } from '@/services/diaryService';
 import { useMustTryIds } from '@/services/mustTryService';
 import { invalidatePlaceStats } from '@/services/placeStats';
-import { deleteMyReview } from '@/services/reviewService';
+import { deleteMyReview, deleteReview } from '@/services/reviewService';
 import { countIncomingRequests } from '@/services/friendService';
 import { deletePost, timeAgo } from '@/services/postService';
 import {
@@ -89,42 +89,74 @@ export default function ProfileScreen() {
     }, [load])
   );
 
-  const confirmDelete = (post: MyPost) => {
-    const remove = async (withReview: boolean) => {
-      try {
-        await deletePost(post);
-        if (withReview && post.place) {
-          await deleteMyReview(post.place.id);
-          setReviews((prev) => prev.filter((r) => r.place?.id !== post.place!.id));
-        }
-        setPosts((prev) => prev.filter((p) => p.id !== post.id));
-        setViewerIndex(null);
-      } catch (e: any) {
-        appAlert('Không xoá được', e?.message ?? String(e));
-      }
-    };
-
-    // Ảnh cuối của quán + tôi đã đánh giá quán đó → hỏi xoá luôn đánh giá (nếu không, quán vẫn hiện sao trên bản đồ)
+  // Ảnh cuối của quán + tôi đã đánh giá quán đó → xoá luôn đánh giá (nếu không, quán vẫn hiện sao trên bản đồ)
+  const deletePlan = (post: MyPost) => {
     const placeId = post.place?.id;
     const isLast = !!placeId && !posts.some((p) => p.id !== post.id && p.place?.id === placeId);
     const hasReview = !!placeId && reviews.some((r) => r.place?.id === placeId);
     if (isLast && hasReview) {
-      appAlert(
-        'Xoá ảnh này?',
-        `Đây là ảnh cuối của bạn ở ${post.place?.name}. Bạn cũng đã đánh giá quán này, muốn xoá luôn đánh giá không?`,
-        [
-          { text: 'Thôi', style: 'cancel' },
-          { text: 'Chỉ xoá ảnh', onPress: () => remove(false) },
-          { text: 'Xoá ảnh và đánh giá', style: 'destructive', onPress: () => remove(true) },
-        ]
-      );
-      return;
+      return {
+        withReview: true,
+        title: 'Xoá ảnh?',
+        message: `Đây là ảnh cuối của bạn ở ${post.place?.name}. Đánh giá của bạn về quán này cũng sẽ bị xoá.`,
+        confirmText: 'Xoá ảnh và đánh giá',
+      };
     }
-    appAlert('Xoá ảnh này?', 'Ảnh, lời nhắn và cảm xúc trên ảnh sẽ bị xoá vĩnh viễn.', [
+    return {
+      withReview: false,
+      title: 'Xoá ảnh?',
+      message: 'Ảnh, lời nhắn và cảm xúc trên ảnh sẽ bị xoá vĩnh viễn.',
+      confirmText: 'Xoá',
+    };
+  };
+
+  // Xoá thật (ném lỗi nếu thất bại để nơi gọi báo)
+  const performDelete = async (post: MyPost, withReview: boolean) => {
+    await deletePost(post);
+    if (withReview && post.place) {
+      await deleteMyReview(post.place.id);
+      invalidatePlaceStats(post.place.id);
+      setReviews((prev) => prev.filter((r) => r.place?.id !== post.place!.id));
+    }
+    setPosts((prev) => prev.filter((p) => p.id !== post.id));
+  };
+
+  // Xoá từ lưới ảnh (nhấn giữ): hộp xác nhận hệ thống
+  const confirmDelete = (post: MyPost) => {
+    const plan = deletePlan(post);
+    appAlert(plan.title, plan.message, [
       { text: 'Thôi', style: 'cancel' },
-      { text: 'Xoá', style: 'destructive', onPress: () => remove(false) },
+      {
+        text: plan.confirmText,
+        style: 'destructive',
+        onPress: () =>
+          performDelete(post, plan.withReview).catch((e) => appAlert('Không xoá được', e?.message ?? String(e))),
+      },
     ]);
   };
+
+  // Mở quán trên bản đồ, cuộn tới phần đánh giá (edit = mở sẵn ô sửa)
+  const openReviewOnMap = (r: MyReview, edit: boolean) => {
+    if (!r.place) return;
+    router.navigate({
+      pathname: '/',
+      params: {
+        focusPlace: r.place.id,
+        lat: String(r.place.lat),
+        lng: String(r.place.lng),
+        review: edit ? 'edit' : 'view',
+        reviewId: r.id,
+      },
+    });
+  };
+
+  const reviewMenu = (r: MyReview) =>
+    appAlert(r.place?.name ?? 'Đánh giá', undefined, [
+      { text: 'Xem trên bản đồ', icon: 'map-outline', onPress: () => openReviewOnMap(r, false) },
+      { text: 'Sửa đánh giá', icon: 'create-outline', onPress: () => openReviewOnMap(r, true) },
+      { text: 'Xoá đánh giá', icon: 'trash-outline', style: 'destructive', onPress: () => confirmDeleteReview(r) },
+      { text: 'Đóng', style: 'cancel' },
+    ]);
 
   const confirmDeleteReview = (r: MyReview) =>
     appAlert('Xoá đánh giá?', `Đánh giá của bạn về ${r.place?.name ?? 'quán này'} sẽ bị xoá.`, [
@@ -135,9 +167,8 @@ export default function ProfileScreen() {
         onPress: async () => {
           if (!r.place) return;
           try {
-            await deleteMyReview(r.place.id);
+            await deleteReview(r.id, r.place.id);
             setReviews((prev) => prev.filter((x) => x.id !== r.id));
-            invalidatePlaceStats(r.place.id);
           } catch (e: any) {
             appAlert('Không xoá được', e?.message ?? String(e));
           }
@@ -220,7 +251,9 @@ export default function ProfileScreen() {
             {reviews.length > 0 && (
               <View style={styles.tasteChip}>
                 <Ionicons name="star" size={12} color={colors.caramel} />
-                <Text style={styles.tasteText}>Đã đánh giá {reviews.length} quán</Text>
+                <Text style={styles.tasteText}>
+                  Đã đánh giá {new Set(reviews.map((r) => r.place?.id)).size} quán
+                </Text>
               </View>
             )}
           </View>
@@ -331,27 +364,62 @@ export default function ProfileScreen() {
           <Empty icon="star-outline" text="Chưa đánh giá quán nào" />
         ) : (
           <View style={styles.reviewList}>
-            {reviews.map((r) => (
-              <View key={r.id} style={styles.reviewCard}>
-                <View style={styles.reviewTop}>
-                  <Text style={styles.reviewPlace} numberOfLines={1}>
-                    {r.place?.name ?? 'Quán đã xoá'}
-                  </Text>
-                  <Text style={styles.reviewTime}>{timeAgo(r.updated_at)}</Text>
-                  {r.place && (
-                    <Pressable
-                      hitSlop={10}
-                      accessibilityLabel="Xoá đánh giá"
-                      onPress={() => confirmDeleteReview(r)}
-                    >
-                      <Ionicons name="trash-outline" size={17} color={colors.danger} />
-                    </Pressable>
+            {reviews.map((r, ri) => {
+              // Mọi ảnh check-in của tôi ở quán này (1 quán có thể có nhiều ảnh)
+              // (chỉ hiện ở đánh giá đầu tiên của mỗi quán để không lặp ảnh)
+              const firstOfPlace = !r.place || reviews.findIndex((x) => x.place?.id === r.place!.id) === ri;
+              const placePosts = r.place && firstOfPlace ? posts.filter((p) => p.place?.id === r.place!.id) : [];
+              return (
+                <Pressable
+                  key={r.id}
+                  style={({ pressed }) => [styles.reviewCard, pressed && styles.pressed]}
+                  onPress={() => openReviewOnMap(r, false)}
+                  accessibilityLabel={`Xem đánh giá ${r.place?.name ?? ''} trên bản đồ`}
+                >
+                  <View style={styles.reviewHead}>
+                    <View style={styles.reviewBody}>
+                      <Text style={styles.reviewPlace} numberOfLines={1}>
+                        {r.place?.name ?? 'Quán đã xoá'}
+                      </Text>
+                      <View style={styles.reviewMeta}>
+                        <StarRating value={r.rating} size={12} />
+                        <Text style={styles.reviewTime}>{timeAgo(r.updated_at)}</Text>
+                      </View>
+                    </View>
+                    {r.place && (
+                      <Pressable
+                        style={styles.reviewMore}
+                        hitSlop={8}
+                        accessibilityLabel="Tuỳ chọn đánh giá"
+                        onPress={() => reviewMenu(r)}
+                      >
+                        <Ionicons name="ellipsis-horizontal" size={18} color={colors.textMuted} />
+                      </Pressable>
+                    )}
+                  </View>
+                  {r.comment ? <Text style={styles.reviewComment}>{r.comment}</Text> : null}
+                  {placePosts.length > 0 && (
+                    <View style={styles.reviewPhotos}>
+                      {placePosts.map((p) => (
+                        <Pressable
+                          key={p.id}
+                          style={styles.reviewThumb}
+                          onPress={() => setViewerIndex(posts.findIndex((x) => x.id === p.id))}
+                          accessibilityLabel="Xem ảnh check-in"
+                        >
+                          <Image
+                            source={{ uri: p.thumb_url ?? p.image_url }}
+                            style={StyleSheet.absoluteFill}
+                            contentFit="cover"
+                            transition={150}
+                          />
+                        </Pressable>
+                      ))}
+                    </View>
                   )}
-                </View>
-                <StarRating value={r.rating} size={15} />
-                {r.comment ? <Text style={styles.reviewComment}>{r.comment}</Text> : null}
-              </View>
-            ))}
+                </Pressable>
+              );
+            })}
           </View>
         )}
       </ScrollView>
@@ -361,35 +429,21 @@ export default function ProfileScreen() {
         index={viewerIndex}
         isMine
         onClose={() => setViewerIndex(null)}
-        footer={(post) => (
-          <View style={styles.viewerActions}>
-            {canShareCard && (
-              <Pressable
-                style={styles.viewerShare}
-                onPress={() => {
-                  // Đóng bảng xem ảnh trước, để thẻ chia sẻ không bị nằm dưới Modal
-                  setViewerIndex(null);
-                  setTimeout(() => setSharePost(post as MyPost), 300);
-                }}
-              >
-                <Ionicons name={SHARE_ICON} size={18} color={colors.onAccent} />
-                <Text style={styles.viewerBtnText}>Chia sẻ</Text>
-              </Pressable>
-            )}
-            <Pressable
-              style={styles.viewerDelete}
-              accessibilityLabel="Xoá ảnh"
-              onPress={() => {
-                // Đóng bảng xem ảnh trước, để hộp xác nhận không bị nằm dưới Modal
+        onShare={
+          canShareCard
+            ? (post) => {
+                // Đóng bảng xem ảnh trước, để thẻ chia sẻ không bị nằm dưới Modal
                 setViewerIndex(null);
-                setTimeout(() => confirmDelete(post as MyPost), 300);
-              }}
-            >
-              <Ionicons name="trash-outline" size={18} color="#fff" />
-              <Text style={styles.viewerBtnText}>Xoá ảnh</Text>
-            </Pressable>
-          </View>
-        )}
+                setTimeout(() => setSharePost(post as MyPost), 300);
+              }
+            : undefined
+        }
+        // Xác nhận ngay trong màn xem ảnh, xoá xong ở lại xem ảnh còn lại
+        deleteInfo={(post) => deletePlan(post as MyPost)}
+        onDelete={async (post) => {
+          await performDelete(post as MyPost, deletePlan(post as MyPost).withReview);
+          if (posts.length <= 1) setViewerIndex(null);
+        }}
       />
 
       <ShareCardSheet post={sharePost} onClose={() => setSharePost(null)} />
@@ -540,33 +594,31 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: colors.border,
     borderRadius: 16,
-    padding: 14,
-    gap: 6,
+    padding: 12,
+    gap: 8,
   },
-  reviewTop: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  reviewPlace: { flex: 1, color: colors.text, fontWeight: '800', fontSize: 15 },
-  reviewTime: { color: colors.textMuted, fontSize: 12 },
+  reviewHead: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  reviewBody: { flex: 1, gap: 3 },
+  reviewMeta: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  reviewMore: {
+    width: 36,
+    height: 30,
+    borderRadius: 15,
+    backgroundColor: colors.surfaceHigh,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  reviewPhotos: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+  reviewThumb: {
+    width: 58,
+    height: 58,
+    borderRadius: 10,
+    overflow: 'hidden',
+    backgroundColor: colors.caramelSoft,
+  },
+  reviewPlace: { color: colors.text, fontWeight: '800', fontSize: 15 },
+  reviewTime: { color: colors.textMuted, fontSize: 11 },
   reviewComment: { color: colors.text, fontSize: 14, lineHeight: 20 },
   empty: { alignItems: 'center', gap: 8, paddingVertical: 32 },
   emptyText: { color: colors.textMuted, fontSize: 14, textAlign: 'center', lineHeight: 20 },
-  viewerActions: { flexDirection: 'row', gap: 10, alignSelf: 'stretch', paddingHorizontal: 24 },
-  viewerShare: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 18,
-    height: 44,
-    borderRadius: radius.pill,
-    backgroundColor: colors.accent,
-  },
-  viewerDelete: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 18,
-    height: 44,
-    borderRadius: radius.pill,
-    backgroundColor: colors.danger,
-  },
-  viewerBtnText: { color: colors.onPhoto, fontWeight: '800', fontSize: 14 },
 });
