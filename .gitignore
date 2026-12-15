@@ -49,4 +49,4 @@ modules/*/android/.cxx/
 
 # Supabase CLI (bo nho dem, khong dua len git)
 supabase/.temp/
-"modules/food-mask/android/.gradle/" 
+modules/*/android/.gradle/

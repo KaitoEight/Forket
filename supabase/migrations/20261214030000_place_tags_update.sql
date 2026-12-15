@@ -38,7 +38,6 @@ insert into public.place_tags (key, label, group_key, sort) values
   ('hai_san', 'Hải sản', 'food', 260),
   ('chay', 'Chay', 'food', 270),
   ('mon_au', 'Món Âu', 'food', 280),
-  ('tap_hoa', 'Quán tạp hóa', 'food', 290),
   ('mon_y', 'Món Ý', 'food', 300),
   ('mon_phap', 'Món Pháp', 'food', 310),
   ('mon_mexico', 'Món Mexico', 'food', 320),
@@ -65,5 +64,15 @@ insert into public.place_tags (key, label, group_key, sort) values
   ('giai_khat', 'Nước giải khát', 'drink', 50),
   ('nuoc_ngot', 'Nước ngọt', 'drink', 60),
   ('bia_bar', 'Bia / Bar', 'drink', 70)
+on conflict (key) do update
+  set label = excluded.label, group_key = excluded.group_key, sort = excluded.sort;
+
+-- 3. Nhóm "Khác" (không phải đồ ăn / đồ uống / giải trí) + Quán tạp hóa nằm trong nhóm này
+insert into public.place_groups (key, label, icon, sort) values
+  ('other', 'Khác', 'storefront', 40)
+on conflict (key) do update set label = excluded.label, icon = excluded.icon, sort = excluded.sort;
+
+insert into public.place_tags (key, label, group_key, sort) values
+  ('tap_hoa', 'Quán tạp hóa', 'other', 10)
 on conflict (key) do update
   set label = excluded.label, group_key = excluded.group_key, sort = excluded.sort;

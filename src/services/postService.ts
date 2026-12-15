@@ -125,7 +125,7 @@ export async function createPost(input: {
   dish?: string;
   /** Giá tiền (VND) */
   price?: number | null;
-}) {
+}): Promise<string | null> {
   const userId = await requireUserId();
   const name = `${userId}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.jpg`;
   const [imageUrl, thumbUrl, videoUrl] = await Promise.all([
@@ -148,15 +148,17 @@ export async function createPost(input: {
   };
   // Server chưa chạy migration thêm cột (thumb_url, dish, price) → bỏ cột thiếu và lưu tiếp
   let current: Record<string, unknown> = row;
-  let { error } = await supabase.from('posts').insert(current);
+  let { data, error } = await supabase.from('posts').insert(current).select('id').maybeSingle();
   for (let i = 0; i < 3 && error?.code === 'PGRST204'; i++) {
     const missing = error.message.match(/'([a-z_]+)' column/)?.[1];
     if (!missing || !(missing in current)) break;
     const { [missing]: _dropped, ...rest } = current;
     current = rest;
-    ({ error } = await supabase.from('posts').insert(current));
+    ({ data, error } = await supabase.from('posts').insert(current).select('id').maybeSingle());
   }
   if (error) throw error;
+  // id của bài vừa đăng (để gắn đánh giá với đúng lần check-in này)
+  return (data as { id: string } | null)?.id ?? null;
 }
 
 // Dùng khi chưa chạy migration chat/reactions (chưa có bảng reactions)

@@ -350,7 +350,7 @@ export default function CameraScreen() {
 
       // Video: ảnh bìa = khung hình đầu. Ảnh: áp bộ lọc + chỉnh sửa
       const localUri = videoUri ? await videoPoster(videoUri) : await applyEdit(photoUri!, photoEdit, premium ? 92 : 80, outline);
-      await createPost({
+      const postId = await createPost({
         localUri,
         videoUri,
         caption,
@@ -360,11 +360,12 @@ export default function CameraScreen() {
         dish,
         price,
       });
-      // Chấm sao nhanh → lưu thành đánh giá của tôi cho quán (giữ bình luận cũ nếu có)
+      // Chấm sao nhanh → thành 1 đánh giá mới của tôi, gắn với đúng món vừa check-in.
+      // (Server chưa chạy SQL gắn món thì lưu đánh giá không gắn, không để mất sao.)
       if (placeId && rating > 0) {
-        await saveReview(placeId, rating).catch((e) =>
-          console.warn('Không lưu được đánh giá:', e?.message ?? e)
-        );
+        await saveReview(placeId, rating, undefined, undefined, postId)
+          .catch(() => saveReview(placeId, rating))
+          .catch((e) => console.warn('Không lưu được đánh giá:', e?.message ?? e));
       }
       discard();
       // Vừa đăng ảnh → hỏi quyền báo khi bạn bè thả tim / bình luận

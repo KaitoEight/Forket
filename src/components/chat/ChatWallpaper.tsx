@@ -1,4 +1,5 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
+import { Image } from 'expo-image';
 import { memo, useState, type ComponentProps } from 'react';
 import { StyleSheet, View, type LayoutChangeEvent } from 'react-native';
 
@@ -36,7 +37,8 @@ function faint(hex: string, alpha: number) {
 
 const INK = faint(colors.text, isDark ? 0.05 : 0.06);
 
-export const ChatWallpaper = memo(function ChatWallpaper() {
+/** uri có giá trị → hình nền riêng của người dùng; không có → hoạ tiết món ăn mặc định */
+export const ChatWallpaper = memo(function ChatWallpaper({ uri }: { uri?: string | null }) {
   const [size, setSize] = useState({ w: 0, h: 0 });
 
   const onLayout = (e: LayoutChangeEvent) => {
@@ -70,6 +72,16 @@ export const ChatWallpaper = memo(function ChatWallpaper() {
         );
       }
     }
+  }
+
+  if (uri) {
+    return (
+      <View style={styles.wall} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+        <Image source={{ uri }} style={StyleSheet.absoluteFill} contentFit="cover" />
+        {/* Phủ nhẹ màu nền để chữ vẫn dễ đọc trên ảnh sáng / tối */}
+        <View style={[StyleSheet.absoluteFill, { backgroundColor: faint(colors.bg, 0.35) }]} />
+      </View>
+    );
   }
 
   return (

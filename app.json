@@ -125,6 +125,14 @@
           "microphonePermission": "Forket cần micro để ghi tiếng khi bạn quay video món ăn."
         }
       ],
+      [
+        "expo-media-library",
+        {
+          "photosPermission": false,
+          "savePhotosPermission": "Forket cần quyền lưu ảnh để bạn lưu ảnh bạn bè gửi trong tin nhắn vào máy.",
+          "granularPermissions": ["photo"]
+        }
+      ],
       "expo-sharing",
       [
         "expo-sensors",

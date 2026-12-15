@@ -71,7 +71,10 @@ export function createPlaceListStore(opts: { table: string; label: string; sqlFi
         const me = await requireUserId();
         const res = had
           ? await supabase.from(opts.table).delete().eq('user_id', me).eq('place_id', placeId)
-          : await supabase.from(opts.table).upsert({ user_id: me, place_id: placeId });
+          : await supabase
+              .from(opts.table)
+              // Đã có thì bỏ qua (ON CONFLICT DO NOTHING) → chỉ cần quyền thêm, không cần quyền sửa
+              .upsert({ user_id: me, place_id: placeId }, { onConflict: 'user_id,place_id', ignoreDuplicates: true });
         if (res.error) throw wrapError(res.error);
         return !had;
       } catch (e) {

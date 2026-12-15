@@ -1,13 +1,24 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, View } from 'react-native';
+import { Image } from 'expo-image';
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 
 import { Text, TextInput } from '@/components/AppText';
 import { Avatar } from '@/components/Avatar';
 import { StarRating } from '@/components/StarRating';
 import { colors, radius } from '@/constants/theme';
+import { formatMoney } from '@/lib/money';
 import { timeAgo } from '@/services/postService';
-import { deleteReview, fetchReviews, saveReview, subscribeToReviews, type Review } from '@/services/reviewService';
+import {
+  deleteReview,
+  fetchMyUnreviewedPosts,
+  fetchReviews,
+  reviewStats,
+  saveReview,
+  subscribeToReviews,
+  type Review,
+  type ReviewPost,
+} from '@/services/reviewService';
 import { appAlert } from '@/lib/appAlert';
 
 type Props = {
@@ -23,11 +34,8 @@ type Props = {
 
 const MAX_PER_PLACE = 10;
 
-function stats(list: Review[]) {
-  if (list.length === 0) return { avg: null, count: 0 };
-  const avg = list.reduce((sum, r) => sum + r.rating, 0) / list.length;
-  return { avg: Math.round(avg * 10) / 10, count: list.length };
-}
+// Điểm quán = trung bình điểm trung bình của từng người (khớp server)
+const stats = reviewStats;
 
 export function PlaceReviews({ placeId, meId, onStatsChange, autoEditId, onAutoEditDone }: Props) {
   // Chỉ xét lúc mở thẻ quán (component được tạo lại theo từng quán)
@@ -39,6 +47,9 @@ export function PlaceReviews({ placeId, meId, onStatsChange, autoEditId, onAutoE
   const [saving, setSaving] = useState(false);
   // 'new' = đang viết đánh giá mới, id = đang sửa đánh giá đó, null = không mở ô soạn
   const [editingId, setEditingId] = useState<string | null>(null);
+  // Món (lần check-in) của tôi ở quán này để gắn vào đánh giá; postId = món đang chọn
+  const [myPosts, setMyPosts] = useState<ReviewPost[]>([]);
+  const [postId, setPostId] = useState<string | null>(null);
 
   const mineList = reviews.filter((r) => r.user_id === meId);
   const others = reviews.filter((r) => r.user_id !== meId);
@@ -49,16 +60,27 @@ export function PlaceReviews({ placeId, meId, onStatsChange, autoEditId, onAutoE
     onStatsChange?.(s.avg, s.count);
   };
 
+  // Nạp các món chưa có đánh giá (cộng món của chính đánh giá đang sửa)
+  const loadPosts = (ignoreReviewId?: string) => {
+    fetchMyUnreviewedPosts(placeId, ignoreReviewId)
+      .then(setMyPosts)
+      .catch(() => setMyPosts([]));
+  };
+
   const startNew = () => {
     setRating(0);
     setComment('');
+    setPostId(null);
     setEditingId('new');
+    loadPosts();
   };
 
   const startEdit = (r: Review) => {
     setRating(r.rating);
     setComment(r.comment ?? '');
+    setPostId(r.post_id ?? null);
     setEditingId(r.id);
+    loadPosts(r.id);
   };
 
   useEffect(() => {
@@ -73,11 +95,15 @@ export function PlaceReviews({ placeId, meId, onStatsChange, autoEditId, onAutoE
         if (target) {
           setRating(target.rating);
           setComment(target.comment ?? '');
+          setPostId(target.post_id ?? null);
           setEditingId(target.id);
+          loadPosts(target.id);
         } else if (want === 'new' || mine.length === 0) {
           setRating(0);
           setComment('');
+          setPostId(null);
           setEditingId('new');
+          loadPosts();
         }
         if (want) {
           wantEdit.current = null;
@@ -121,7 +147,10 @@ export function PlaceReviews({ placeId, meId, onStatsChange, autoEditId, onAutoE
     }
     setSaving(true);
     try {
-      await saveReview(placeId, rating, comment, editingId && editingId !== 'new' ? editingId : undefined);
+      const editing = editingId && editingId !== 'new' ? editingId : undefined;
+      // Đánh giá cũ chưa gắn món và tôi không chọn thì để nguyên (undefined), tránh đụng cột khi server chưa có
+      const keepOld = editing ? (mineList.find((r) => r.id === editing)?.post_id ?? null) : null;
+      await saveReview(placeId, rating, comment, editing, postId === keepOld ? undefined : postId);
       applyList(await fetchReviews(placeId));
       setEditingId(null);
     } catch (e: any) {
@@ -176,6 +205,35 @@ export function PlaceReviews({ placeId, meId, onStatsChange, autoEditId, onAutoE
             maxLength={300}
             multiline
           />
+          {myPosts.length > 0 && (
+            <View style={styles.dishPick}>
+              <Text style={styles.dishPickLabel}>Gắn với món bạn đã check-in (tuỳ chọn)</Text>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.dishPickRow}>
+                {myPosts.map((p) => {
+                  const on = postId === p.id;
+                  return (
+                    <Pressable
+                      key={p.id}
+                      style={[styles.dishChip, on && styles.dishChipOn]}
+                      onPress={() => setPostId(on ? null : p.id)}
+                      accessibilityLabel={`Gắn món ${p.dish ?? 'đã check-in'}`}
+                      accessibilityState={{ selected: on }}
+                    >
+                      <Image source={{ uri: p.thumb_url ?? p.image_url }} style={styles.dishChipImg} contentFit="cover" />
+                      <View style={styles.dishChipText}>
+                        <Text style={[styles.dishChipName, on && styles.dishChipNameOn]} numberOfLines={1}>
+                          {p.dish || 'Món chưa đặt tên'}
+                        </Text>
+                        <Text style={styles.dishChipSub} numberOfLines={1}>
+                          {timeAgo(p.created_at)}
+                        </Text>
+                      </View>
+                    </Pressable>
+                  );
+                })}
+              </ScrollView>
+            </View>
+          )}
           <View style={styles.editorActions}>
             {hasMine && (
               <Pressable style={styles.ghostBtn} onPress={() => setEditingId(null)}>
@@ -265,6 +323,21 @@ function ReviewRow({ review, actions }: { review: Review; actions?: React.ReactN
           <StarRating value={review.rating} size={14} />
         </View>
       </View>
+      {review.post ? (
+        <View style={styles.rowBody}>
+          <View style={styles.dishLine}>
+            <Image
+              source={{ uri: review.post.thumb_url ?? review.post.image_url }}
+              style={styles.dishLineImg}
+              contentFit="cover"
+            />
+            <Text style={styles.dishLineText} numberOfLines={1}>
+              {review.post.dish || 'Món đã check-in'}
+              {review.post.price ? ` · ${formatMoney(review.post.price)}` : ''}
+            </Text>
+          </View>
+        </View>
+      ) : null}
       {review.comment ? (
         <View style={styles.rowBody}>
           <Text style={styles.comment}>{review.comment}</Text>
@@ -322,6 +395,39 @@ const styles = StyleSheet.create({
   rowInfo: { flex: 1, justifyContent: 'center', gap: 2 },
   rowNameLine: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   rowBody: { paddingLeft: 46 },
+  dishLine: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    alignSelf: 'flex-start',
+    maxWidth: '100%',
+    paddingRight: 12,
+    borderRadius: radius.pill,
+    backgroundColor: colors.surfaceHigh,
+  },
+  dishLineImg: { width: 26, height: 26, borderRadius: 13, backgroundColor: colors.surface },
+  dishLineText: { color: colors.text, fontSize: 13, fontWeight: '600', flexShrink: 1 },
+  dishPick: { gap: 8 },
+  dishPickLabel: { color: colors.textMuted, fontSize: 12, fontWeight: '700' },
+  dishPickRow: { gap: 8 },
+  dishChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    maxWidth: 190,
+    padding: 5,
+    paddingRight: 12,
+    borderRadius: radius.pill,
+    backgroundColor: colors.surfaceHigh,
+    borderWidth: 1.5,
+    borderColor: 'transparent',
+  },
+  dishChipOn: { borderColor: colors.accent },
+  dishChipImg: { width: 34, height: 34, borderRadius: 17, backgroundColor: colors.surface },
+  dishChipText: { flexShrink: 1 },
+  dishChipName: { color: colors.text, fontSize: 13, fontWeight: '700' },
+  dishChipNameOn: { color: colors.accent },
+  dishChipSub: { color: colors.textMuted, fontSize: 11 },
   addBtn: {
     flexDirection: 'row',
     alignItems: 'center',

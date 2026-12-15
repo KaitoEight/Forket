@@ -23,6 +23,8 @@ export type MyReview = {
   rating: number;
   comment: string | null;
   updated_at: string;
+  /** Lần check-in (món) mà đánh giá này gắn vào */
+  post_id?: string | null;
   place: { id: string; name: string; lat: number; lng: number } | null;
 };
 
@@ -53,12 +55,13 @@ export async function fetchPostsOf(userId: string, limit = 90): Promise<MyPost[]
 
 export async function fetchMyReviews(): Promise<MyReview[]> {
   const me = await requireUserId();
-  const { data, error } = await supabase
-    .from('reviews')
-    .select('id, rating, comment, updated_at, place:places(id, name, lat, lng)')
-    .eq('user_id', me)
-    .order('updated_at', { ascending: false })
-    .limit(100);
+  const query = (fields: string) =>
+    supabase.from('reviews').select(fields).eq('user_id', me).order('updated_at', { ascending: false }).limit(100);
+  let { data, error } = await query('id, rating, comment, updated_at, post_id, place:places(id, name, lat, lng)');
+  // Server chưa chạy 20261215020000_review_post_link.sql → chưa có cột post_id
+  if (error?.code === '42703') {
+    ({ data, error } = await query('id, rating, comment, updated_at, place:places(id, name, lat, lng)'));
+  }
   if (error) throw error;
   return (data ?? []) as unknown as MyReview[];
 }

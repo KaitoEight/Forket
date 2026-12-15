@@ -30,8 +30,7 @@ import { usePlacesByIds } from '@/hooks/usePlacesByIds';
 import { useAuth } from '@/lib/auth';
 import { computeStreak, fetchCheckInDays, type Streak } from '@/services/diaryService';
 import { useMustTryIds } from '@/services/mustTryService';
-import { invalidatePlaceStats } from '@/services/placeStats';
-import { deleteMyReview, deleteReview } from '@/services/reviewService';
+import { deleteReview } from '@/services/reviewService';
 import { countIncomingRequests } from '@/services/friendService';
 import { deletePost, timeAgo } from '@/services/postService';
 import {
@@ -42,6 +41,7 @@ import {
   type MyReview,
 } from '@/services/profileService';
 import { appAlert } from '@/lib/appAlert';
+import { formatMoney } from '@/lib/money';
 
 type Section = 'posts' | 'saved' | 'reviews';
 
@@ -89,21 +89,31 @@ export default function ProfileScreen() {
     }, [load])
   );
 
-  // Ảnh cuối của quán + tôi đã đánh giá quán đó → xoá luôn đánh giá (nếu không, quán vẫn hiện sao trên bản đồ)
+  // Ảnh cuối của quán + tôi đã đánh giá quán đó → xoá luôn mọi đánh giá của tôi ở quán (nếu không, quán vẫn hiện sao trên bản đồ).
+  // Ảnh có đánh giá gắn riêng với món đó → xoá luôn đánh giá ấy (món không còn thì đánh giá món đó cũng hết nghĩa).
   const deletePlan = (post: MyPost) => {
     const placeId = post.place?.id;
     const isLast = !!placeId && !posts.some((p) => p.id !== post.id && p.place?.id === placeId);
-    const hasReview = !!placeId && reviews.some((r) => r.place?.id === placeId);
-    if (isLast && hasReview) {
+    const atPlace = placeId ? reviews.filter((r) => r.place?.id === placeId) : [];
+    const linked = reviews.filter((r) => r.post_id === post.id);
+    if (isLast && atPlace.length > 0) {
       return {
-        withReview: true,
+        reviewIds: atPlace.map((r) => r.id),
         title: 'Xoá ảnh?',
         message: `Đây là ảnh cuối của bạn ở ${post.place?.name}. Đánh giá của bạn về quán này cũng sẽ bị xoá.`,
         confirmText: 'Xoá ảnh và đánh giá',
       };
     }
+    if (linked.length > 0) {
+      return {
+        reviewIds: linked.map((r) => r.id),
+        title: 'Xoá ảnh?',
+        message: 'Đánh giá bạn đã gắn với món này cũng sẽ bị xoá.',
+        confirmText: 'Xoá ảnh và đánh giá',
+      };
+    }
     return {
-      withReview: false,
+      reviewIds: [] as string[],
       title: 'Xoá ảnh?',
       message: 'Ảnh, lời nhắn và cảm xúc trên ảnh sẽ bị xoá vĩnh viễn.',
       confirmText: 'Xoá',
@@ -111,12 +121,11 @@ export default function ProfileScreen() {
   };
 
   // Xoá thật (ném lỗi nếu thất bại để nơi gọi báo)
-  const performDelete = async (post: MyPost, withReview: boolean) => {
+  const performDelete = async (post: MyPost, reviewIds: string[]) => {
     await deletePost(post);
-    if (withReview && post.place) {
-      await deleteMyReview(post.place.id);
-      invalidatePlaceStats(post.place.id);
-      setReviews((prev) => prev.filter((r) => r.place?.id !== post.place!.id));
+    if (reviewIds.length > 0 && post.place) {
+      for (const id of reviewIds) await deleteReview(id, post.place.id);
+      setReviews((prev) => prev.filter((r) => !reviewIds.includes(r.id)));
     }
     setPosts((prev) => prev.filter((p) => p.id !== post.id));
   };
@@ -130,7 +139,7 @@ export default function ProfileScreen() {
         text: plan.confirmText,
         style: 'destructive',
         onPress: () =>
-          performDelete(post, plan.withReview).catch((e) => appAlert('Không xoá được', e?.message ?? String(e))),
+          performDelete(post, plan.reviewIds).catch((e) => appAlert('Không xoá được', e?.message ?? String(e))),
       },
     ]);
   };
@@ -367,8 +376,16 @@ export default function ProfileScreen() {
             {reviews.map((r, ri) => {
               // Mọi ảnh check-in của tôi ở quán này (1 quán có thể có nhiều ảnh)
               // (chỉ hiện ở đánh giá đầu tiên của mỗi quán để không lặp ảnh)
-              const firstOfPlace = !r.place || reviews.findIndex((x) => x.place?.id === r.place!.id) === ri;
-              const placePosts = r.place && firstOfPlace ? posts.filter((p) => p.place?.id === r.place!.id) : [];
+              // Đánh giá gắn với món → hiện đúng ảnh món đó; đánh giá chưa gắn → hiện các ảnh chưa gắn của quán
+              const linkedPostIds = new Set(reviews.map((x) => x.post_id).filter(Boolean));
+              const firstOfPlace =
+                !r.place || reviews.findIndex((x) => !x.post_id && x.place?.id === r.place!.id) === ri;
+              const placePosts = r.post_id
+                ? posts.filter((p) => p.id === r.post_id)
+                : r.place && firstOfPlace
+                  ? posts.filter((p) => p.place?.id === r.place!.id && !linkedPostIds.has(p.id))
+                  : [];
+              const dishPost = r.post_id ? placePosts[0] : undefined;
               return (
                 <Pressable
                   key={r.id}
@@ -381,6 +398,12 @@ export default function ProfileScreen() {
                       <Text style={styles.reviewPlace} numberOfLines={1}>
                         {r.place?.name ?? 'Quán đã xoá'}
                       </Text>
+                      {dishPost?.dish ? (
+                        <Text style={styles.reviewDish} numberOfLines={1}>
+                          {dishPost.dish}
+                          {dishPost.price ? ` · ${formatMoney(dishPost.price)}` : ''}
+                        </Text>
+                      ) : null}
                       <View style={styles.reviewMeta}>
                         <StarRating value={r.rating} size={12} />
                         <Text style={styles.reviewTime}>{timeAgo(r.updated_at)}</Text>
@@ -441,7 +464,7 @@ export default function ProfileScreen() {
         // Xác nhận ngay trong màn xem ảnh, xoá xong ở lại xem ảnh còn lại
         deleteInfo={(post) => deletePlan(post as MyPost)}
         onDelete={async (post) => {
-          await performDelete(post as MyPost, deletePlan(post as MyPost).withReview);
+          await performDelete(post as MyPost, deletePlan(post as MyPost).reviewIds);
           if (posts.length <= 1) setViewerIndex(null);
         }}
       />
@@ -618,6 +641,7 @@ const styles = StyleSheet.create({
   },
   reviewPlace: { color: colors.text, fontWeight: '800', fontSize: 15 },
   reviewTime: { color: colors.textMuted, fontSize: 11 },
+  reviewDish: { color: colors.text, fontSize: 13, fontWeight: '600' },
   reviewComment: { color: colors.text, fontSize: 14, lineHeight: 20 },
   empty: { alignItems: 'center', gap: 8, paddingVertical: 32 },
   emptyText: { color: colors.textMuted, fontSize: 14, textAlign: 'center', lineHeight: 20 },

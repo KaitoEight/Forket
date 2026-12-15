@@ -281,50 +281,51 @@ export default function GroupInfoScreen() {
           <SettingsRow icon="person-add-outline" label="Thêm bạn bè vào nhóm" onPress={openAdd} last />
         </SettingsSection>
 
-        <SettingsSection title="Ai vào được nhóm">
-          {MODES.map((m, i) => {
-            const on = privacy.join_mode === m.mode;
-            return (
-              <Pressable
-                key={m.mode}
-                disabled={!isAdmin || busy}
-                onPress={() => pickMode(m.mode)}
-                style={({ pressed }) => [styles.modeRow, i < MODES.length - 1 && styles.border, pressed && styles.pressed]}
-                accessibilityRole="radio"
-                accessibilityState={{ selected: on, disabled: !isAdmin }}
-              >
-                <Ionicons name={m.icon} size={22} color={on ? colors.accent : colors.textMuted} />
-                <View style={styles.flex}>
-                  <Text style={[styles.modeLabel, on && styles.modeLabelOn]}>{m.label}</Text>
-                  <Text style={styles.modeHint}>{m.hint}</Text>
-                </View>
-                <Ionicons
-                  name={on ? 'radio-button-on' : 'radio-button-off'}
-                  size={22}
-                  color={on ? colors.accent : colors.textMuted}
-                />
-              </Pressable>
-            );
-          })}
-          {privacy.join_mode === 'open' && (
-            <SettingsRow
-              icon="shield-checkmark-outline"
-              label="Trưởng nhóm duyệt trước"
-              right={
-                <Switch
-                  value={privacy.requires_approval}
+        {isAdmin && (
+          <SettingsSection title="Ai vào được nhóm">
+            {MODES.map((m, i) => {
+              const on = privacy.join_mode === m.mode;
+              return (
+                <Pressable
+                  key={m.mode}
                   disabled={!isAdmin || busy}
-                  onValueChange={(v) => run(() => setGroupApproval(info.id, v))}
-                  trackColor={{ true: colors.accent }}
-                />
-              }
-            />
-          )}
-          {privacy.join_mode === 'open' && inviteLink && (
-            <SettingsRow icon="qr-code-outline" label="Link và mã QR mời vào nhóm" onPress={() => setInviteOpen(true)} last />
-          )}
-        </SettingsSection>
-        {!isAdmin && <Text style={styles.adminNote}>Chỉ trưởng nhóm đổi được mục này.</Text>}
+                  onPress={() => pickMode(m.mode)}
+                  style={({ pressed }) => [styles.modeRow, i < MODES.length - 1 && styles.border, pressed && styles.pressed]}
+                  accessibilityRole="radio"
+                  accessibilityState={{ selected: on, disabled: !isAdmin }}
+                >
+                  <Ionicons name={m.icon} size={22} color={on ? colors.accent : colors.textMuted} />
+                  <View style={styles.flex}>
+                    <Text style={[styles.modeLabel, on && styles.modeLabelOn]}>{m.label}</Text>
+                    <Text style={styles.modeHint}>{m.hint}</Text>
+                  </View>
+                  <Ionicons
+                    name={on ? 'radio-button-on' : 'radio-button-off'}
+                    size={22}
+                    color={on ? colors.accent : colors.textMuted}
+                  />
+                </Pressable>
+              );
+            })}
+            {privacy.join_mode === 'open' && (
+              <SettingsRow
+                icon="shield-checkmark-outline"
+                label="Trưởng nhóm duyệt trước"
+                right={
+                  <Switch
+                    value={privacy.requires_approval}
+                    disabled={!isAdmin || busy}
+                    onValueChange={(v) => run(() => setGroupApproval(info.id, v))}
+                    trackColor={{ true: colors.accent }}
+                  />
+                }
+              />
+            )}
+            {privacy.join_mode === 'open' && inviteLink && (
+              <SettingsRow icon="qr-code-outline" label="Link và mã QR mời vào nhóm" onPress={() => setInviteOpen(true)} last />
+            )}
+          </SettingsSection>
+        )}
 
         {isAdmin && requests.length > 0 && (
           <SettingsSection title={`Đang chờ duyệt (${requests.length})`}>
@@ -509,12 +510,20 @@ export default function GroupInfoScreen() {
             <Pressable
               style={[styles.primary, styles.sheetBtn, (picked.length === 0 || busy) && styles.dim]}
               disabled={picked.length === 0 || busy}
-              onPress={() =>
-                run(async () => {
+              onPress={async () => {
+                setBusy(true);
+                try {
                   await addGroupMembers(info.id, picked);
                   setAdding(false);
-                })
-              }
+                  await load();
+                } catch (e: any) {
+                  // Đóng hộp chọn trước để popup lỗi không bị hộp chọn che mất
+                  setAdding(false);
+                  showError('Không thêm được', e?.message ?? String(e));
+                } finally {
+                  setBusy(false);
+                }
+              }}
             >
               {busy ? (
                 <ActivityIndicator color={colors.onAccent} />

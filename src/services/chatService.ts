@@ -47,6 +47,15 @@ export type ChatPlace = {
   tags: string[] | null;
 };
 
+/** Bản xem trước của tin được trả lời */
+export type ReplyPreview = {
+  id: string;
+  kind: MessageKind;
+  body: string | null;
+  image_url: string | null;
+  sender: { id: string; display_name: string } | null;
+};
+
 export type Message = {
   id: string;
   conversation_id: string;
@@ -66,6 +75,11 @@ export type Message = {
   /** @all: nhắc mọi người trong nhóm */
   mention_all?: boolean;
   sender: { id: string; username: string; display_name: string; avatar_url: string | null } | null;
+  /** Tin nhắn mà tin này trả lời (kéo sang phải để reply) */
+  reply_to?: string | null;
+  reply?: ReplyPreview | null;
+  /** Chỉ có ở tin đang gửi (hiện ngay, chưa lưu lên server) */
+  pending?: boolean;
   /** Ảnh được trả lời (nếu có) */
   post: { id: string; image_url: string; thumb_url: string | null } | null;
   place: ChatPlace | null;
@@ -95,16 +109,24 @@ const MENTION_MESSAGE_FIELDS = BASE_MESSAGE_FIELDS.replace(
   'place_id, created_at, mentions, mention_all,'
 );
 const INVITE_MESSAGE_FIELDS = MENTION_MESSAGE_FIELDS.replace('mention_all,', 'mention_all, invite_at,');
-const MESSAGE_FIELDS = INVITE_MESSAGE_FIELDS.replace('invite_at,', 'invite_at, place_rating,');
+const RATING_MESSAGE_FIELDS = INVITE_MESSAGE_FIELDS.replace('invite_at,', 'invite_at, place_rating,');
+const MESSAGE_FIELDS = RATING_MESSAGE_FIELDS.replace(
+  'place_rating,',
+  'place_rating, reply_to, reply:messages!messages_reply_to_fkey(id, kind, body, image_url, sender:profiles!messages_sender_id_fkey(id, display_name)),'
+);
+
+// 42703 = cột chưa có, PGRST200 = quan hệ (reply) chưa có → thử bản ít cột hơn
+const missingColumn = (e: { code?: string } | null) => e?.code === '42703' || e?.code === 'PGRST200';
 
 /** Thử từ đầy đủ cột → ít cột dần, để app vẫn chạy khi server chưa chạy hết các file SQL mới */
 async function withFieldFallback<T>(
   run: (fields: string) => PromiseLike<{ data: T | null; error: { code?: string; message?: string } | null }>
 ) {
   let res = await run(MESSAGE_FIELDS);
-  if (res.error?.code === '42703') res = await run(INVITE_MESSAGE_FIELDS);
-  if (res.error?.code === '42703') res = await run(MENTION_MESSAGE_FIELDS);
-  if (res.error?.code === '42703') res = await run(BASE_MESSAGE_FIELDS);
+  if (missingColumn(res.error)) res = await run(RATING_MESSAGE_FIELDS);
+  if (missingColumn(res.error)) res = await run(INVITE_MESSAGE_FIELDS);
+  if (missingColumn(res.error)) res = await run(MENTION_MESSAGE_FIELDS);
+  if (missingColumn(res.error)) res = await run(BASE_MESSAGE_FIELDS);
   return res;
 }
 
@@ -180,7 +202,7 @@ async function insertMessage(row: Record<string, unknown>) {
   if (error) {
     if (error.code === '42501') throw new Error('Không gửi được: hai bạn không còn là bạn bè hoặc bạn đã rời nhóm.');
     // Cột của tính năng mới chưa có trên server → giữ nguyên lời báo để nơi gọi nói rõ file SQL cần chạy
-    if (error.code === 'PGRST204' && /invite_at|mention/i.test(error.message ?? '')) throw new Error(error.message);
+    if (error.code === 'PGRST204' && /invite_at|mention|reply_to/i.test(error.message ?? '')) throw new Error(error.message);
     throw chatError(error);
   }
   return data as unknown as Message;
@@ -190,7 +212,8 @@ export async function sendMessage(
   conversationId: string,
   body: string,
   postId?: string | null,
-  mentions?: { userIds: string[]; all: boolean }
+  mentions?: { userIds: string[]; all: boolean },
+  replyTo?: string | null
 ) {
   const text = body.trim();
   if (!text) return null;
@@ -200,6 +223,7 @@ export async function sendMessage(
     body: text,
     post_id: postId ?? null,
   };
+  if (replyTo) row.reply_to = replyTo;
   if (mentions && (mentions.userIds.length > 0 || mentions.all)) {
     row.mentions = mentions.userIds;
     row.mention_all = mentions.all;
@@ -208,6 +232,9 @@ export async function sendMessage(
     return await insertMessage(row);
   } catch (e: any) {
     // Chưa chạy SQL nhắc tên → báo rõ thay vì "Could not find column"
+    if (row.reply_to && /reply_to/i.test(String(e?.message))) {
+      throw setupError('Server chưa bật trả lời tin nhắn: hãy chạy file SQL 20261215000000_chat_reply.sql trong Supabase.');
+    }
     if (row.mentions && /mention/i.test(String(e?.message))) {
       throw setupError('Server chưa bật nhắc tên: hãy chạy file SQL 20261113000000_notifications_mentions.sql trong Supabase.');
     }
@@ -266,7 +293,8 @@ const CHAT_IMAGE_MAX = 1280;
 export async function sendImageMessage(
   conversationId: string,
   image: { uri: string; width: number; height: number },
-  body?: string
+  body?: string,
+  replyTo?: string | null
 ) {
   const me = await requireUserId();
 
@@ -296,6 +324,7 @@ export async function sendImageMessage(
     kind: 'image',
     body: body?.trim() || null,
     image_url: imageUrl,
+    ...(replyTo ? { reply_to: replyTo } : {}),
   });
 }
 

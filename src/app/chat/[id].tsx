@@ -12,9 +12,9 @@ import {
   KeyboardAvoidingView,
   Modal,
   Pressable,
-  ScrollView,
   StyleSheet,
   View,
+  type TextInputInstance,
 } from 'react-native';
 import Animated, { FadeIn } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -24,18 +24,25 @@ import { Avatar } from '@/components/Avatar';
 import { GroupAvatar } from '@/components/GroupAvatar';
 import { BillItemSheet } from '@/components/chat/BillItemSheet';
 import { BillMessageCard } from '@/components/chat/BillMessageCard';
+import { ChatPhotoEditor } from '@/components/chat/ChatPhotoEditor';
 import { ChatWallpaper } from '@/components/chat/ChatWallpaper';
 import { PlaceMessageCard } from '@/components/chat/PlaceMessageCard';
 import { PlacePickerSheet } from '@/components/chat/PlacePickerSheet';
+import { SaveImageButton } from '@/components/chat/SaveImageButton';
+import { StickerSlot } from '@/components/chat/StickerSlot';
+import { SwipeToReply } from '@/components/chat/SwipeToReply';
 import { WheelCreateDialog } from '@/components/chat/WheelCreateDialog';
 import { WheelMessageCard } from '@/components/chat/WheelMessageCard';
 import { WheelSheet } from '@/components/chat/WheelSheet';
 import { IconButton } from '@/components/IconButton';
+import { FILTERS_SUPPORTED } from '@/components/FilterPreview';
 import { PhotoViewer } from '@/components/PhotoViewer';
 import { EmptyArt } from '@/components/EmptyArt';
 import { colors, radius, statusBarStyle } from '@/constants/theme';
 import { useKeyboardVisible } from '@/hooks/useKeyboardVisible';
 import { useAuth } from '@/lib/auth';
+import { clearChatBackground, DEFAULT_QUICK_EMOJI, firstEmoji, setChatBackground, setQuickEmoji, useChatBackground, useQuickEmoji } from '@/lib/chatPrefs';
+import { saveImageToDevice } from '@/lib/saveImage';
 import { normalizeName } from '@/services/placeService';
 import {
   addBillItem,
@@ -63,6 +70,7 @@ import {
   type BillItemInput,
   type ConversationInfo,
   type Message,
+  type ReplyPreview,
   type Vote,
 } from '@/services/chatService';
 import { appAlert, type AppAlertButton } from '@/lib/appAlert';
@@ -81,31 +89,6 @@ import {
 } from '@/services/wheelService';
 import { markMustTryAdded } from '@/services/mustTryService';
 
-// Bảng emoji: ưu tiên đồ ăn — thức uống — cảm xúc
-const EMOJI_GROUPS: { title: string; emojis: string[] }[] = [
-  {
-    title: 'Món ăn',
-    emojis: [
-      '🍜', '🍲', '🍛', '🍚', '🍙', '🍣', '🍱', '🥟', '🍤', '🍗', '🍖', '🥩', '🍳', '🥚',
-      '🍔', '🍟', '🍕', '🌭', '🥪', '🌮', '🌯', '🥗', '🍝', '🥖', '🥐', '🧀', '🌶️', '🧄',
-    ],
-  },
-  {
-    title: 'Tráng miệng & đồ uống',
-    emojis: [
-      '🍰', '🧁', '🍦', '🍨', '🍩', '🍪', '🍫', '🍮', '🍡', '🍉', '🥭', '🍓', '🍍', '🥥',
-      '☕', '🧋', '🍵', '🥤', '🧃', '🍺', '🍻', '🍷', '🍹', '🥂',
-    ],
-  },
-  {
-    title: 'Cảm xúc',
-    emojis: [
-      '😋', '🤤', '😍', '🥰', '😂', '🤣', '🥹', '😎', '🤩', '😮', '😭', '🥵', '🤯', '😴',
-      '👍', '👎', '👏', '🙏', '🤝', '💯', '🔥', '❤️', '🧡', '✨', '🎉', '⭐', '👀', '💸',
-    ],
-  },
-];
-
 // Tin nhắn chỉ có vài emoji → hiện cỡ to, không có bong bóng
 let EMOJI_ONLY: RegExp | null = null;
 try {
@@ -123,6 +106,16 @@ function isBigEmoji(text: string | null | undefined) {
 function clock(iso: string) {
   const d = new Date(iso);
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+
+/** Nội dung gọn của 1 tin để hiện trong khung trả lời */
+function previewText(m: Pick<Message, 'kind' | 'body' | 'image_url'> | ReplyPreview) {
+  if (m.kind === 'place') return '📍 Một quán ăn';
+  if (m.kind === 'invite') return '🍽️ Lời rủ đi ăn';
+  if (m.kind === 'bill') return `🧾 ${m.body || 'Bảng tính tiền'}`;
+  if (m.kind === 'wheel') return `🎡 ${m.body || 'Vòng quay'}`;
+  if (m.body) return m.body;
+  return m.image_url ? '📷 Ảnh' : '';
 }
 
 const WEEKDAYS = ['Chủ nhật', 'Thứ Hai', 'Thứ Ba', 'Thứ Tư', 'Thứ Năm', 'Thứ Sáu', 'Thứ Bảy'];
@@ -179,7 +172,7 @@ function corners(mine: boolean, joinAbove: boolean, joinBelow: boolean) {
 type Person = ConversationInfo['members'][number]['profile'];
 
 /** Trạng thái tin mới nhất của mình: đã gửi / đã xem (1-1) hoặc những ai đã xem (nhóm) */
-type SeenState = { seen: false } | { seen: true; readers: Person[] };
+type SeenState = { seen: false; sending?: boolean } | { seen: true; readers: Person[] };
 
 export default function ChatScreen() {
   const { id: conversationId } = useLocalSearchParams<{ id: string }>();
@@ -195,9 +188,16 @@ export default function ChatScreen() {
   const [votes, setVotes] = useState<Vote[]>([]);
   const [loading, setLoading] = useState(true);
   const [text, setText] = useState('');
-  const [sending, setSending] = useState(false);
   const [uploading, setUploading] = useState(false);
-  const [emojiOpen, setEmojiOpen] = useState(false);
+  // Đang trả lời 1 tin (kéo tin sang phải / chọn "Trả lời")
+  const [replyTo, setReplyTo] = useState<Message | null>(null);
+  // Hộp chọn emoji cho nút gửi nhanh (giữ lâu nút để mở)
+  const [quickOpen, setQuickOpen] = useState(false);
+  // Ảnh vừa chọn đang ở khung chỉnh sửa, chưa gửi
+  const [editing, setEditing] = useState<{ uri: string; width: number; height: number } | null>(null);
+  const quickEmoji = useQuickEmoji();
+  const background = useChatBackground(conversationId);
+  const inputRef = useRef<TextInputInstance>(null);
   const [placeOpen, setPlaceOpen] = useState(false);
   const [billItems, setBillItems] = useState<BillItem[]>([]);
   // Hộp đặt tên bảng tính tiền mới
@@ -409,43 +409,100 @@ export default function ChatScreen() {
     if (!value) setToolsOpen(false);
   };
 
-  const send = async () => {
+  /**
+   * Gửi tin chữ. Ô nhập được xoá NGAY (tin hiện luôn với "Đang gửi…"), nên có thể gõ / gửi tiếp
+   * khi tin trước chưa lên server. Gửi lỗi → tin biến mất và chữ được trả lại ô nhập (nếu ô đang trống).
+   */
+  const dispatchText = async (body: string, opts?: { userIds: string[]; all: boolean }, reply?: Message | null) => {
+    if (!conversationId || !meId) return;
+    const tempId = `tmp-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    const temp: Message = {
+      id: tempId,
+      conversation_id: conversationId,
+      sender_id: meId,
+      kind: 'text',
+      body,
+      image_url: null,
+      post_id: null,
+      place_id: null,
+      created_at: new Date().toISOString(),
+      sender: null,
+      post: null,
+      place: null,
+      reply_to: reply?.id ?? null,
+      reply: reply
+        ? {
+            id: reply.id,
+            kind: reply.kind,
+            body: reply.body,
+            image_url: reply.image_url,
+            sender: reply.sender ? { id: reply.sender.id, display_name: reply.sender.display_name } : null,
+          }
+        : null,
+      pending: true,
+    };
+    setMessages((prev) => [temp, ...prev]);
+    lastSendAt.current = Date.now();
+    try {
+      const sent = await sendMessage(conversationId, body, null, opts, reply?.id ?? null);
+      setMessages((prev) => {
+        if (!sent || prev.some((x) => x.id === sent.id)) return prev.filter((x) => x.id !== tempId);
+        return prev.map((x) => (x.id === tempId ? sent : x));
+      });
+    } catch (e: any) {
+      setMessages((prev) => prev.filter((x) => x.id !== tempId));
+      // Trả chữ về ô nhập nếu người dùng chưa gõ gì mới
+      setText((cur) => (cur ? cur : body));
+      appAlert('Không gửi được', e?.message ?? String(e));
+    }
+  };
+
+  const send = () => {
     const body = text.trim();
-    if (!body || !conversationId || sending) return;
-    setSending(true);
+    if (!body || !conversationId) return;
+    // Chỉ tính người còn xuất hiện trong nội dung (người dùng có thể đã xoá chữ @tên)
+    const userIds = info?.is_group
+      ? mentionPicks.filter((pk) => body.includes(`@${pk.name}`)).map((pk) => pk.id)
+      : [];
+    const all = !!info?.is_group && /(^|\s)@all(\s|$)/.test(body);
+    const reply = replyTo;
+    changeText('');
+    setMentionPicks([]);
+    setReplyTo(null);
+    void dispatchText(body, { userIds, all }, reply);
+  };
+
+  /** Gửi nhanh 1 emoji (nút gửi nhanh khi ô nhập trống, nút "Vẫy tay") */
+  const sendQuick = (emoji: string) => {
+    if (!conversationId || Date.now() - lastSendAt.current < 800) return;
+    void dispatchText(emoji);
+  };
+
+  /** Kéo tin sang phải / chọn "Trả lời" */
+  const startReply = (m: Message) => {
+    if (m.pending) return;
+    setReplyTo(m);
+    inputRef.current?.focus();
+  };
+
+  const uploadPhoto = async (asset: { uri: string; width: number; height: number }) => {
+    if (!conversationId) return;
+    setUploading(true);
     try {
-      // Chỉ tính người còn xuất hiện trong nội dung (người dùng có thể đã xoá chữ @tên)
-      const userIds = info?.is_group
-        ? mentionPicks.filter((pk) => body.includes(`@${pk.name}`)).map((pk) => pk.id)
-        : [];
-      const all = !!info?.is_group && /(^|\s)@all(\s|$)/.test(body);
-      append(await sendMessage(conversationId, body, null, { userIds, all }));
+      // Chữ đang gõ dở sẽ gửi kèm làm chú thích cho ảnh
+      append(await sendImageMessage(conversationId, asset, text, replyTo?.id ?? null));
       changeText('');
-      setMentionPicks([]);
+      setReplyTo(null);
     } catch (e: any) {
-      appAlert('Không gửi được', e?.message ?? String(e));
+      appAlert('Không gửi được ảnh', e?.message ?? String(e));
     } finally {
-      lastSendAt.current = Date.now();
-      setSending(false);
+      setUploading(false);
     }
   };
 
-  /** Gửi nhanh 1 emoji (nút 😋 khi ô nhập trống, nút "Vẫy tay") */
-  const sendQuick = async (emoji: string) => {
-    if (!conversationId || sending || Date.now() - lastSendAt.current < 800) return;
-    setSending(true);
-    try {
-      append(await sendMessage(conversationId, emoji));
-    } catch (e: any) {
-      appAlert('Không gửi được', e?.message ?? String(e));
-    } finally {
-      setSending(false);
-    }
-  };
-
+  /** Chọn / chụp ảnh → cắt (khung cắt của hệ thống) → chỉnh (bộ lọc, vẽ) → gửi */
   const sendPhoto = async (source: 'library' | 'camera') => {
     if (!conversationId || uploading) return;
-    setEmojiOpen(false);
     try {
       if (source === 'camera') {
         const perm = await ImagePicker.requestCameraPermissionsAsync();
@@ -454,22 +511,79 @@ export default function ChatScreen() {
           return;
         }
       }
-      const options: ImagePicker.ImagePickerOptions = { mediaTypes: ['images'], quality: 0.9 };
+      const options: ImagePicker.ImagePickerOptions = {
+        mediaTypes: ['images'],
+        quality: 0.9,
+        allowsEditing: true,
+        aspect: [1, 1],
+      };
       const result =
         source === 'camera'
           ? await ImagePicker.launchCameraAsync(options)
           : await ImagePicker.launchImageLibraryAsync(options);
       if (result.canceled || !result.assets?.[0]) return;
-
       const asset = result.assets[0];
-      setUploading(true);
-      // Chữ đang gõ dở sẽ gửi kèm làm chú thích cho ảnh
-      append(await sendImageMessage(conversationId, asset, text));
-      changeText('');
+      if (FILTERS_SUPPORTED) setEditing(asset);
+      else await uploadPhoto(asset);
     } catch (e: any) {
       appAlert('Không gửi được ảnh', e?.message ?? String(e));
-    } finally {
-      setUploading(false);
+    }
+  };
+
+  /** Đặt hình nền riêng cho cuộc trò chuyện này (chỉ hiện trên máy của bạn) */
+  const pickBackground = async (source: 'library' | 'camera') => {
+    if (!conversationId) return;
+    try {
+      if (source === 'camera') {
+        const perm = await ImagePicker.requestCameraPermissionsAsync();
+        if (!perm.granted) {
+          if (!perm.canAskAgain) askOpenSettings('Cần quyền camera');
+          return;
+        }
+      }
+      const options: ImagePicker.ImagePickerOptions = {
+        mediaTypes: ['images'],
+        quality: 0.8,
+        allowsEditing: true,
+        aspect: [9, 16],
+      };
+      const result =
+        source === 'camera'
+          ? await ImagePicker.launchCameraAsync(options)
+          : await ImagePicker.launchImageLibraryAsync(options);
+      if (result.canceled || !result.assets?.[0]) return;
+      await setChatBackground(conversationId, result.assets[0].uri);
+    } catch (e: any) {
+      appAlert('Không đổi được hình nền', e?.message ?? String(e));
+    }
+  };
+
+  const openBackgroundMenu = () => {
+    if (!conversationId) return;
+    Keyboard.dismiss();
+    appAlert('Hình nền chat', 'Chỉ hiện trên máy của bạn, không ảnh hưởng người khác.', [
+      { text: 'Chọn ảnh từ thư viện', icon: 'images-outline', onPress: () => void pickBackground('library') },
+      { text: 'Chụp ảnh mới', icon: 'camera-outline', onPress: () => void pickBackground('camera') },
+      ...(background
+        ? [
+            {
+              text: 'Dùng nền mặc định',
+              icon: 'refresh-outline' as const,
+              onPress: () => void clearChatBackground(conversationId),
+            },
+          ]
+        : []),
+      { text: 'Đóng', style: 'cancel' as const },
+    ]);
+  };
+
+  const saveImage = async (url: string) => {
+    try {
+      const result = await saveImageToDevice(url);
+      if (result === 'saved') appAlert('Đã lưu ảnh', 'Ảnh đã được lưu vào thư viện của bạn.');
+      else if (result === 'denied') askOpenSettings('Cần quyền lưu ảnh');
+    } catch (e: any) {
+      appAlert('Không lưu được ảnh', e?.message ?? String(e));
     }
   };
 
@@ -587,8 +701,13 @@ export default function ChatScreen() {
 
   /** Giữ lâu 1 tin nhắn: sao chép chữ, báo cáo tin của người khác */
   const openMessageMenu = (m: Message, mine: boolean) => {
-    const options: AppAlertButton[] = [];
+    if (m.pending) return;
+    const options: AppAlertButton[] = [{ text: 'Trả lời', icon: 'arrow-undo-outline', onPress: () => startReply(m) }];
     const body = m.body?.trim();
+    if (m.image_url) {
+      const url = m.image_url;
+      options.push({ text: 'Lưu ảnh', icon: 'download-outline', onPress: () => void saveImage(url) });
+    }
     if (body) {
       options.push({ text: 'Sao chép', icon: 'copy-outline', onPress: () => void Clipboard.setStringAsync(body) });
     }
@@ -600,14 +719,12 @@ export default function ChatScreen() {
           askReport({ userId: m.sender_id, details: [body, m.image_url].filter(Boolean).join('\n') }, 'tin nhắn này'),
       });
     }
-    if (options.length === 0) return;
     Keyboard.dismiss();
     appAlert('Tin nhắn', undefined, [...options, { text: 'Đóng', style: 'cancel' }]);
   };
 
   const openAddMenu = () => {
     Keyboard.dismiss();
-    setEmojiOpen(false);
     appAlert('Gửi thêm', undefined, [
       { text: 'Gửi một quán', icon: 'restaurant-outline', onPress: () => setPlaceOpen(true) },
       { text: 'Minigame vòng quay', icon: 'dice-outline', onPress: openWheelMenu },
@@ -624,22 +741,13 @@ export default function ChatScreen() {
     ]);
   };
 
-  const toggleEmoji = () => {
-    if (emojiOpen) {
-      setEmojiOpen(false);
-    } else {
-      Keyboard.dismiss();
-      setEmojiOpen(true);
-    }
-  };
-
   const openHeader = () => {
     if (!info) return;
     if (info.is_group) router.push({ pathname: '/chat/info/[id]', params: { id: info.id } });
     else if (other) router.push({ pathname: '/user/[id]', params: { id: other.id } });
   };
 
-  const canSend = !!text.trim() && !sending;
+  const canSend = !!text.trim();
   const removed = infoLoaded && !info;
   // Đang gõ thì thu gọn 3 nút công cụ thành 1 mũi tên
   const toolsCollapsed = !!text && !toolsOpen;
@@ -652,7 +760,7 @@ export default function ChatScreen() {
     const readers = info.members
       .filter((m) => m.user_id !== meId && readAt[m.user_id] && Date.parse(readAt[m.user_id]) >= sentAt)
       .map((m) => m.profile);
-    seenState = readers.length > 0 ? { seen: true, readers } : { seen: false };
+    seenState = newest.pending ? { seen: false, sending: true } : readers.length > 0 ? { seen: true, readers } : { seen: false };
   }
 
   return (
@@ -679,6 +787,7 @@ export default function ChatScreen() {
         ) : (
           <View style={styles.flex} />
         )}
+        <IconButton icon="image-outline" label="Hình nền chat" onPress={openBackgroundMenu} />
         {info && (info.is_group || other) && (
           <IconButton
             icon="information-circle-outline"
@@ -689,7 +798,7 @@ export default function ChatScreen() {
       </View>
 
       <View style={styles.body}>
-        <ChatWallpaper />
+        <ChatWallpaper uri={background} />
         {loading ? (
           <ActivityIndicator color={colors.accent} style={styles.flex} />
         ) : removed ? (
@@ -699,10 +808,7 @@ export default function ChatScreen() {
         ) : messages.length === 0 && !uploading ? (
           <Pressable
             style={styles.emptyWrap}
-            onPress={() => {
-              Keyboard.dismiss();
-              setEmojiOpen(false);
-            }}
+            onPress={() => Keyboard.dismiss()}
           >
             <EmptyArt icon="restaurant-outline" tone="caramel" />
             <Text style={styles.emptyText}>
@@ -713,7 +819,6 @@ export default function ChatScreen() {
                 accessibilityRole="button"
                 style={({ pressed }) => [styles.starter, pressed && styles.starterPressed]}
                 onPress={() => sendQuick('👋')}
-                disabled={sending}
               >
                 <Text style={styles.starterEmoji}>👋</Text>
                 <Text style={styles.starterText}>Vẫy tay</Text>
@@ -735,7 +840,7 @@ export default function ChatScreen() {
             keyExtractor={(m) => m.id}
             contentContainerStyle={styles.list}
             keyboardShouldPersistTaps="handled"
-            onScrollBeginDrag={() => setEmojiOpen(false)}
+            onScrollBeginDrag={() => Keyboard.dismiss()}
             ListHeaderComponent={
               uploading ? (
                 <View style={[styles.msgRow, styles.rowMine, styles.item]}>
@@ -764,6 +869,7 @@ export default function ChatScreen() {
                       <Text style={styles.daySepText}>{dayLabel(item.created_at)}</Text>
                     </View>
                   )}
+                  <SwipeToReply onReply={() => startReply(item)} enabled={!item.pending}>
                   <Bubble
                     message={item}
                     mine={mine}
@@ -791,6 +897,7 @@ export default function ChatScreen() {
                     onBillRename={() => startRenameBill(item)}
                     onLongPress={() => openMessageMenu(item, mine)}
                   />
+                  </SwipeToReply>
                 </Animated.View>
               );
             }}
@@ -822,11 +929,30 @@ export default function ChatScreen() {
         </View>
       )}
 
+      {/* Đang trả lời 1 tin */}
+      {!removed && replyTo && (
+        <View style={styles.replyBar}>
+          <Ionicons name="arrow-undo" size={18} color={colors.accent} />
+          <View style={styles.flex}>
+            <Text style={styles.replyBarName} numberOfLines={1}>
+              Trả lời {replyTo.sender_id === meId ? 'chính mình' : (people.get(replyTo.sender_id)?.display_name ?? 'tin nhắn')}
+            </Text>
+            <Text style={styles.replyBarText} numberOfLines={1}>
+              {previewText(replyTo)}
+            </Text>
+          </View>
+          {replyTo.image_url && <Image source={{ uri: replyTo.image_url }} style={styles.replyBarThumb} contentFit="cover" />}
+          <Pressable accessibilityLabel="Huỷ trả lời" hitSlop={10} onPress={() => setReplyTo(null)}>
+            <Ionicons name="close" size={20} color={colors.textMuted} />
+          </Pressable>
+        </View>
+      )}
+
       {!removed && (
-        <View style={[styles.inputBar, { paddingBottom: emojiOpen || keyboard.visible ? 8 : insets.bottom + 8 }]}>
+        <View style={[styles.inputBar, { paddingBottom: keyboard.visible ? 8 : insets.bottom + 8 }]}>
           {toolsCollapsed ? (
             <Pressable
-              accessibilityLabel="Hiện nút gửi ảnh, quán"
+              accessibilityLabel="Hiện nút gửi thêm, ảnh, camera"
               hitSlop={6}
               style={styles.toolBtn}
               onPress={() => setToolsOpen(true)}
@@ -835,6 +961,14 @@ export default function ChatScreen() {
             </Pressable>
           ) : (
             <>
+              <Pressable
+                accessibilityLabel="Gửi thêm: quán, bảng tính tiền"
+                hitSlop={6}
+                style={styles.toolBtn}
+                onPress={openAddMenu}
+              >
+                <Ionicons name="add-circle" size={27} color={colors.caramel} />
+              </Pressable>
               <Pressable
                 accessibilityLabel="Gửi ảnh từ thư viện"
                 hitSlop={6}
@@ -853,79 +987,101 @@ export default function ChatScreen() {
               >
                 <Ionicons name="camera" size={24} color={uploading ? colors.textMuted : colors.accent} />
               </Pressable>
-              <Pressable
-                accessibilityLabel="Gửi thêm: quán, bảng tính tiền"
-                hitSlop={6}
-                style={styles.toolBtn}
-                onPress={openAddMenu}
-              >
-                <Ionicons name="add-circle" size={27} color={colors.caramel} />
-              </Pressable>
             </>
           )}
 
           <View style={styles.inputWrap}>
             <TextInput
+              ref={inputRef}
               style={styles.input}
               value={text}
               onChangeText={changeText}
-              onFocus={() => setEmojiOpen(false)}
               placeholder="Nhắn tin…"
               placeholderTextColor={colors.textMuted}
               multiline
               maxLength={1000}
             />
-            <Pressable accessibilityLabel="Chọn emoji" hitSlop={6} onPress={toggleEmoji}>
-              <Ionicons
-                name={emojiOpen ? 'keypad-outline' : 'happy-outline'}
-                size={24}
-                color={emojiOpen ? colors.accent : colors.textMuted}
-              />
-            </Pressable>
+            {/* Chỗ dành cho sticker (chưa làm); emoji thì dùng bàn phím emoji của máy */}
+            <StickerSlot />
           </View>
 
-          {canSend || sending ? (
-            <Pressable accessibilityLabel="Gửi" style={styles.sendBtn} onPress={send} disabled={!canSend}>
-              {sending ? (
-                <ActivityIndicator size="small" color={colors.onAccent} />
-              ) : (
-                <Ionicons name="send" size={18} color={colors.onAccent} />
-              )}
+          {canSend ? (
+            <Pressable accessibilityLabel="Gửi" style={styles.sendBtn} onPress={send}>
+              <Ionicons name="send" size={18} color={colors.onAccent} />
             </Pressable>
           ) : (
-            // Ô nhập trống → gửi nhanh "ngon" 😋
+            // Ô nhập trống → gửi nhanh emoji đã chọn (giữ lâu để đổi emoji)
             <Pressable
-              accessibilityLabel="Gửi 😋"
+              accessibilityLabel={`Gửi ${quickEmoji} (giữ để đổi emoji)`}
               style={({ pressed }) => [styles.quickBtn, pressed && styles.quickBtnPressed]}
-              onPress={() => sendQuick('😋')}
+              onPress={() => sendQuick(quickEmoji)}
+              onLongPress={() => {
+                Keyboard.dismiss();
+                setQuickOpen(true);
+              }}
+              delayLongPress={350}
             >
-              <Text style={styles.quickEmoji}>😋</Text>
+              <Text style={styles.quickEmoji}>{quickEmoji}</Text>
             </Pressable>
           )}
         </View>
       )}
 
-      {emojiOpen && (
-        <View style={[styles.emojiPanel, { paddingBottom: insets.bottom + 8 }]}>
-          <ScrollView keyboardShouldPersistTaps="always">
-            {EMOJI_GROUPS.map((g) => (
-              <View key={g.title} style={styles.emojiGroup}>
-                <Text style={styles.emojiGroupTitle}>{g.title}</Text>
-                <View style={styles.emojiGrid}>
-                  {g.emojis.map((e) => (
-                    <Pressable
-                      key={e}
-                      style={({ pressed }) => [styles.emojiCell, pressed && styles.emojiCellPressed]}
-                      onPress={() => setText((t) => t + e)}
-                    >
-                      <Text style={styles.emojiChar}>{e}</Text>
-                    </Pressable>
-                  ))}
-                </View>
-              </View>
-            ))}
-          </ScrollView>
-        </View>
+      {/* Chọn emoji cho nút gửi nhanh */}
+      <Modal visible={quickOpen} transparent animationType="fade" onRequestClose={() => setQuickOpen(false)}>
+        <Pressable style={styles.billBackdrop} onPress={() => setQuickOpen(false)}>
+          <Pressable style={styles.billDialog} onPress={() => {}}>
+            <Text style={styles.billDialogTitle}>Emoji gửi nhanh</Text>
+            <View style={styles.quickRow}>
+              {['😋', '👍', '❤️', '😂', '🔥', '😍', '🤤', '👏'].map((e) => (
+                <Pressable
+                  key={e}
+                  style={[styles.quickChoice, e === quickEmoji && styles.quickChoiceOn]}
+                  onPress={() => {
+                    void setQuickEmoji(e);
+                    setQuickOpen(false);
+                  }}
+                >
+                  <Text style={styles.quickChoiceText}>{e}</Text>
+                </Pressable>
+              ))}
+            </View>
+            <TextInput
+              style={styles.billInput}
+              placeholder="Hoặc gõ emoji khác từ bàn phím…"
+              placeholderTextColor={colors.textMuted}
+              onChangeText={(v) => {
+                const e = firstEmoji(v);
+                if (!e) return;
+                void setQuickEmoji(e);
+                setQuickOpen(false);
+              }}
+            />
+            {quickEmoji !== DEFAULT_QUICK_EMOJI && (
+              <Pressable
+                style={styles.billGhost}
+                onPress={() => {
+                  void setQuickEmoji(DEFAULT_QUICK_EMOJI);
+                  setQuickOpen(false);
+                }}
+              >
+                <Text style={styles.billGhostText}>Đặt lại {DEFAULT_QUICK_EMOJI}</Text>
+              </Pressable>
+            )}
+          </Pressable>
+        </Pressable>
+      </Modal>
+
+      {/* Chỉnh ảnh (bộ lọc, vẽ) trước khi gửi */}
+      {editing && (
+        <ChatPhotoEditor
+          photo={editing}
+          onCancel={() => setEditing(null)}
+          onSend={async (edited) => {
+            setEditing(null);
+            await uploadPhoto(edited);
+          }}
+        />
       )}
 
       <PlacePickerSheet
@@ -1048,6 +1204,7 @@ export default function ChatScreen() {
         photos={viewer ? [{ id: viewer, image_url: viewer }] : []}
         index={viewer ? 0 : null}
         onClose={() => setViewer(null)}
+        footer={(p) => <SaveImageButton key={p.id} url={p.image_url} />}
       />
     </KeyboardAvoidingView>
   );
@@ -1077,8 +1234,8 @@ function SeenRow({ state, isGroup }: { state: SeenState; isGroup: boolean }) {
   if (!state.seen) {
     return (
       <View style={styles.seenRow}>
-        <Ionicons name="checkmark" size={14} color={colors.textMuted} />
-        <Text style={styles.seenText}>Đã gửi</Text>
+        <Ionicons name={state.sending ? 'time-outline' : 'checkmark'} size={14} color={colors.textMuted} />
+        <Text style={styles.seenText}>{state.sending ? 'Đang gửi…' : 'Đã gửi'}</Text>
       </View>
     );
   }
@@ -1198,6 +1355,23 @@ function Bubble({
           <Text style={styles.senderName} numberOfLines={1}>
             {sender.display_name}
           </Text>
+        )}
+
+        {message.reply && (
+          <View style={[styles.quote, mine ? styles.right : styles.left]}>
+            <View style={styles.quoteBar} />
+            <View style={styles.quoteBody}>
+              <Text style={styles.quoteName} numberOfLines={1}>
+                {message.reply.sender?.id === meId ? 'Bạn' : (message.reply.sender?.display_name ?? 'Tin nhắn')}
+              </Text>
+              <Text style={styles.quoteText} numberOfLines={2}>
+                {previewText(message.reply)}
+              </Text>
+            </View>
+            {message.reply.image_url && (
+              <Image source={{ uri: message.reply.image_url }} style={styles.quoteThumb} contentFit="cover" />
+            )}
+          </View>
         )}
 
         {message.post_id && (
@@ -1478,30 +1652,45 @@ const styles = StyleSheet.create({
   quickBtn: { width: 46, height: 46, borderRadius: 23, alignItems: 'center', justifyContent: 'center' },
   quickBtnPressed: { backgroundColor: colors.caramelSoft },
   quickEmoji: { fontSize: 28, lineHeight: 34 },
-  emojiPanel: {
-    height: 280,
+  replyBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
     backgroundColor: colors.surface,
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: colors.border,
-    paddingHorizontal: 8,
   },
-  emojiGroup: { paddingTop: 10 },
-  emojiGroupTitle: {
-    color: colors.textMuted,
-    fontSize: 12,
-    fontWeight: '700',
-    textTransform: 'uppercase',
-    marginLeft: 6,
-    marginBottom: 4,
+  replyBarName: { color: colors.accentText, fontWeight: '800', fontSize: 13 },
+  replyBarText: { color: colors.textMuted, fontSize: 13 },
+  replyBarThumb: { width: 36, height: 36, borderRadius: 8, backgroundColor: colors.surfaceHigh },
+  quote: {
+    flexDirection: 'row',
+    alignItems: 'stretch',
+    gap: 8,
+    maxWidth: 260,
+    paddingVertical: 6,
+    paddingHorizontal: 10,
+    borderRadius: 14,
+    backgroundColor: colors.surfaceHigh,
   },
-  emojiGrid: { flexDirection: 'row', flexWrap: 'wrap' },
-  emojiCell: {
-    width: '12.5%',
-    aspectRatio: 1,
+  quoteBar: { width: 3, borderRadius: 2, backgroundColor: colors.accent },
+  quoteBody: { flexShrink: 1, gap: 1 },
+  quoteName: { color: colors.accentText, fontWeight: '800', fontSize: 12 },
+  quoteText: { color: colors.textMuted, fontSize: 13, lineHeight: 18 },
+  quoteThumb: { width: 36, height: 36, borderRadius: 8, alignSelf: 'center', backgroundColor: colors.surface },
+  quickRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  quickChoice: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
     alignItems: 'center',
     justifyContent: 'center',
-    borderRadius: radius.pill,
+    backgroundColor: colors.surface,
+    borderWidth: 2,
+    borderColor: 'transparent',
   },
-  emojiCellPressed: { backgroundColor: colors.accentSoft },
-  emojiChar: { fontSize: 28 },
+  quickChoiceOn: { borderColor: colors.accent },
+  quickChoiceText: { fontSize: 26, lineHeight: 32 },
 });

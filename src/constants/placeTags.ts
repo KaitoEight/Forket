@@ -19,6 +19,7 @@ const DEFAULTS: Categories = {
     { key: 'food', label: 'Đồ ăn', icon: 'restaurant' },
     { key: 'drink', label: 'Đồ uống', icon: 'cafe' },
     { key: 'fun', label: 'Giải trí', icon: 'game-controller' },
+    { key: 'other', label: 'Khác', icon: 'storefront' },
   ],
   tags: [
     { key: 'mon_thai', label: 'Món Thái', group: 'food' },
@@ -49,7 +50,6 @@ const DEFAULTS: Categories = {
     { key: 'hai_san', label: 'Hải sản', group: 'food' },
     { key: 'chay', label: 'Chay', group: 'food' },
     { key: 'mon_au', label: 'Món Âu', group: 'food' },
-    { key: 'tap_hoa', label: 'Quán tạp hóa', group: 'food' },
     { key: 'mon_y', label: 'Món Ý', group: 'food' },
     { key: 'mon_phap', label: 'Món Pháp', group: 'food' },
     { key: 'mon_mexico', label: 'Món Mexico', group: 'food' },
@@ -80,6 +80,7 @@ const DEFAULTS: Categories = {
     { key: 'quan_net', label: 'Quán net / Game', group: 'fun' },
     { key: 'bida', label: 'Bida', group: 'fun' },
     { key: 'board_game', label: 'Board game', group: 'fun' },
+    { key: 'tap_hoa', label: 'Quán tạp hóa', group: 'other' },
   ],
 };
 

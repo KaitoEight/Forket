@@ -9,6 +9,7 @@ import { Text } from '@/components/AppText';
 import { Avatar } from '@/components/Avatar';
 import { tagLabel } from '@/constants/placeTags';
 import { colors, radius } from '@/constants/theme';
+import { appAlert } from '@/lib/appAlert';
 import { formatInviteTime } from '@/lib/inviteTime';
 import type { ChatPlace, Vote } from '@/services/chatService';
 import { peekPlaceStats, loadPlaceStats } from '@/services/placeStats';
@@ -127,7 +128,7 @@ export function PlaceMessageCard({ kind, place, note, inviteAt, senderRating, mi
         <View style={styles.linkDivider} />
         <Pressable
           style={styles.link}
-          onPress={() => toggleMustTry(place.id).catch(() => {})}
+          onPress={() => toggleMustTry(place.id).catch((e) => appAlert('Không lưu được quán', e?.message ?? String(e)))}
           accessibilityLabel={mustTry ? 'Bỏ khỏi Yêu thích' : 'Thêm vào Yêu thích'}
           hitSlop={4}
         >

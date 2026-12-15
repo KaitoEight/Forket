@@ -2,9 +2,10 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 
-import { Text } from '@/components/AppText';
+import { Text, TextInput } from '@/components/AppText';
 import { colors, radius } from '@/constants/theme';
 import { MAX_PLACE_TAGS, tagsInGroup, useCategories, type PlaceTag } from '@/constants/placeTags';
+import { normalizeName } from '@/services/placeService';
 
 /**
  * Chọn 1–3 loại cho quán, chia theo nhóm (Đồ ăn / Đồ uống / Giải trí…) lấy từ database.
@@ -23,6 +24,10 @@ export function TagPicker({
 }) {
   const { groups, tags } = useCategories();
   const [warn, setWarn] = useState(false);
+  const [query, setQuery] = useState('');
+  const q = normalizeName(query);
+  // Tìm không phân biệt hoa thường / dấu: "pho" ra "Phở"
+  const matches = (t: PlaceTag) => !q || normalizeName(t.label).includes(q);
   const full = value.length >= MAX_PLACE_TAGS;
 
   const toggle = (key: string) => {
@@ -83,11 +88,34 @@ export function TagPicker({
     </View>
   );
 
+  const search = (
+    <View style={[styles.searchWrap, compact && styles.searchCompact]}>
+      <Ionicons name="search" size={16} color={colors.textMuted} />
+      <TextInput
+        style={styles.searchInput}
+        value={query}
+        onChangeText={setQuery}
+        placeholder="Tìm loại quán (vd: phở, bánh, chè…)"
+        placeholderTextColor={colors.textMuted}
+        returnKeyType="search"
+        autoCorrect={false}
+        accessibilityLabel="Tìm loại quán"
+      />
+      {query.length > 0 && (
+        <Pressable onPress={() => setQuery('')} hitSlop={8} accessibilityLabel="Xoá tìm kiếm">
+          <Ionicons name="close-circle" size={18} color={colors.textMuted} />
+        </Pressable>
+      )}
+    </View>
+  );
+
   if (compact) {
     // Đưa loại đã chọn lên đầu để luôn nhìn thấy, không bị khuất khi cuộn ngang
-    const sorted = [...tags.filter((t) => value.includes(t.key)), ...tags.filter((t) => !value.includes(t.key))];
+    const visible = tags.filter(matches);
+    const sorted = [...visible.filter((t) => value.includes(t.key)), ...visible.filter((t) => !value.includes(t.key))];
     return (
       <View>
+        {search}
         <ScrollView
           horizontal
           showsHorizontalScrollIndicator={false}
@@ -95,6 +123,7 @@ export function TagPicker({
           keyboardShouldPersistTaps="handled"
         >
           {sorted.map(chip)}
+          {sorted.length === 0 && <Text style={styles.empty}>Không có loại phù hợp</Text>}
         </ScrollView>
         {status}
       </View>
@@ -103,19 +132,37 @@ export function TagPicker({
 
   return (
     <View style={styles.wrap}>
+      {search}
       {status}
-      {groups.map((g) => (
-        <View key={g.key} style={styles.group}>
-          <Text style={styles.groupTitle}>{g.label}</Text>
-          <View style={styles.chips}>{tagsInGroup(g.key).map(chip)}</View>
-        </View>
-      ))}
+      {groups.map((g) => {
+        const list = tagsInGroup(g.key).filter(matches);
+        if (list.length === 0) return null;
+        return (
+          <View key={g.key} style={styles.group}>
+            <Text style={styles.groupTitle}>{g.label}</Text>
+            <View style={styles.chips}>{list.map(chip)}</View>
+          </View>
+        );
+      })}
+      {q && !tags.some(matches) && <Text style={styles.empty}>Không có loại phù hợp</Text>}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   wrap: { gap: 12 },
+  searchWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    height: 40,
+    paddingHorizontal: 12,
+    borderRadius: radius.pill,
+    backgroundColor: colors.surfaceHigh,
+  },
+  searchCompact: { marginHorizontal: 16, marginBottom: 8, height: 36 },
+  searchInput: { flex: 1, color: colors.text, fontSize: 14, padding: 0 },
+  empty: { color: colors.textMuted, fontSize: 13, paddingVertical: 8 },
   compactRow: { paddingHorizontal: 16, gap: 8 },
   group: { gap: 8 },
   groupTitle: { color: colors.textMuted, fontSize: 12, fontWeight: '700', textTransform: 'uppercase' },
