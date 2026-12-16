@@ -1,21 +1,13 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { Image } from 'expo-image';
 import { useState } from 'react';
-import {
-  ActivityIndicator,
-  KeyboardAvoidingView,
-  Modal,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  useWindowDimensions,
-  View,
-} from 'react-native';
+import { KeyboardAvoidingView, Modal, Pressable, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Text } from '@/components/AppText';
 import { DRAW_COLORS, DRAW_WIDTHS, DrawLayer } from '@/components/DrawLayer';
 import { FilteredPhoto, FILTERS_SUPPORTED, PhotoEditPanel } from '@/components/FilterPreview';
+import { Button } from '@/components/ui/Button';
 import { colors, radius } from '@/constants/theme';
 import { applyEdit } from '@/lib/applyFilter';
 import { isEdited, NO_EDIT, withoutPremium, type PhotoEdit } from '@/lib/photoFilters';
@@ -69,21 +61,7 @@ export function ChatPhotoEditor({
             <Ionicons name="close" size={26} color={colors.text} />
           </Pressable>
           <Text style={styles.title}>Chỉnh ảnh</Text>
-          <Pressable
-            style={[styles.sendBtn, sending && styles.dim]}
-            onPress={send}
-            disabled={sending}
-            accessibilityLabel="Gửi ảnh"
-          >
-            {sending ? (
-              <ActivityIndicator color={colors.onAccent} />
-            ) : (
-              <>
-                <Text style={styles.sendText}>Gửi</Text>
-                <Ionicons name="send" size={16} color={colors.onAccent} />
-              </>
-            )}
-          </Pressable>
+          <Button label="Gửi" icon="send" size="sm" loading={sending} onPress={send} accessibilityLabel="Gửi ảnh" />
         </View>
 
         <ScrollView
@@ -179,9 +157,7 @@ export function ChatPhotoEditor({
                   >
                     <Ionicons name="return-up-back" size={24} color={colors.text} />
                   </Pressable>
-                  <Pressable style={styles.drawDone} onPress={() => setPanel('none')}>
-                    <Text style={styles.drawDoneText}>Xong</Text>
-                  </Pressable>
+                  <Button label="Xong" size="sm" onPress={() => setPanel('none')} />
                 </View>
               </View>
             </View>
@@ -203,18 +179,6 @@ const styles = StyleSheet.create({
   },
   headerBtn: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   title: { color: colors.text, fontSize: 17, fontWeight: '800' },
-  sendBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    minWidth: 76,
-    height: 40,
-    paddingHorizontal: 18,
-    justifyContent: 'center',
-    borderRadius: radius.pill,
-    backgroundColor: colors.accent,
-  },
-  sendText: { color: colors.onAccent, fontWeight: '800', fontSize: 15 },
   body: { alignItems: 'center', gap: 16, paddingTop: 8 },
   frame: { borderRadius: 24, overflow: 'hidden', backgroundColor: colors.surfaceHigh },
   toolBtns: { position: 'absolute', top: 12, right: 12, gap: 10 },
@@ -272,12 +236,4 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  drawDone: {
-    backgroundColor: colors.accent,
-    paddingHorizontal: 22,
-    height: 44,
-    borderRadius: radius.pill,
-    justifyContent: 'center',
-  },
-  drawDoneText: { color: colors.onAccent, fontWeight: '800', fontSize: 15 },
 });

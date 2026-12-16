@@ -27,9 +27,9 @@ export function SaveImageButton({ url }: { url: string }) {
     status === 'saved'
       ? 'Đã lưu vào thư viện'
       : status === 'denied'
-        ? 'Chưa có quyền lưu ảnh (bật trong Cài đặt)'
+        ? 'Chưa có quyền lưu ảnh'
         : status === 'error'
-          ? 'Không lưu được, bấm để thử lại'
+          ? 'Không lưu được, thử lại'
           : 'Lưu ảnh';
 
   return (

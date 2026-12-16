@@ -1,6 +1,6 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useRef, useState } from 'react';
-import { ActivityIndicator, FlatList, Modal, Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
+import { FlatList, Modal, Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -8,6 +8,7 @@ import { Text } from '@/components/AppText';
 import { PlaceRatingChip } from '@/components/PlaceRatingChip';
 import { PostActionButton, PostInfo, type PostInfoData } from '@/components/PostInfo';
 import { ZoomableImage } from '@/components/ZoomableImage';
+import { Button } from '@/components/ui/Button';
 import { colors, radius } from '@/constants/theme';
 
 export type ViewerPost = PostInfoData & {
@@ -180,20 +181,13 @@ export function PostViewer({
               <Text style={styles.confirmMsg}>{plan?.message ?? 'Ảnh sẽ bị xoá vĩnh viễn.'}</Text>
               {deleteError && <Text style={styles.confirmError}>{deleteError}</Text>}
               <View style={styles.confirmActions}>
-                <Pressable style={styles.confirmGhost} disabled={deleting} onPress={() => setConfirmFor(null)}>
-                  <Text style={styles.confirmGhostText}>Thôi</Text>
-                </Pressable>
-                <Pressable
-                  style={[styles.confirmDanger, deleting && styles.dim]}
-                  disabled={deleting}
+                <Button label="Thôi" variant="ghost" disabled={deleting} onPress={() => setConfirmFor(null)} />
+                <Button
+                  label={plan?.confirmText ?? 'Xoá'}
+                  variant="danger"
+                  loading={deleting}
                   onPress={() => runDelete(confirmFor)}
-                >
-                  {deleting ? (
-                    <ActivityIndicator color="#fff" />
-                  ) : (
-                    <Text style={styles.confirmDangerText}>{plan?.confirmText ?? 'Xoá'}</Text>
-                  )}
-                </Pressable>
+                />
               </View>
             </View>
           </View>
@@ -239,24 +233,12 @@ const styles = StyleSheet.create({
   menuDanger: { color: colors.danger, fontWeight: '700', fontSize: 16 },
   menuCancel: { height: 52, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.surface },
   menuCancelText: { color: colors.text, fontWeight: '700', fontSize: 16 },
-  dim: { opacity: 0.6 },
   confirmBackdrop: { ...StyleSheet.absoluteFill, backgroundColor: colors.overlay, justifyContent: 'center', padding: 28 },
   confirmBox: { backgroundColor: colors.bg, borderRadius: 22, padding: 20, gap: 10, maxWidth: 420, width: '100%', alignSelf: 'center' },
   confirmTitle: { color: colors.text, fontSize: 18, fontWeight: '800' },
   confirmMsg: { color: colors.textMuted, fontSize: 15, lineHeight: 21 },
   confirmError: { color: colors.danger, fontSize: 14 },
   confirmActions: { flexDirection: 'row', justifyContent: 'flex-end', gap: 10, marginTop: 6 },
-  confirmGhost: { paddingHorizontal: 16, height: 44, justifyContent: 'center' },
-  confirmGhostText: { color: colors.textMuted, fontWeight: '700', fontSize: 15 },
-  confirmDanger: {
-    backgroundColor: colors.danger,
-    paddingHorizontal: 18,
-    height: 44,
-    borderRadius: radius.pill,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  confirmDangerText: { color: '#fff', fontWeight: '800', fontSize: 15 },
   captionPill: {
     position: 'absolute',
     bottom: 20,

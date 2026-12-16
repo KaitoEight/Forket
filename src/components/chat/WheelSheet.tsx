@@ -1,20 +1,12 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useEffect, useState } from 'react';
-import {
-  ActivityIndicator,
-  KeyboardAvoidingView,
-  Modal,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  useWindowDimensions,
-  View,
-} from 'react-native';
+import { KeyboardAvoidingView, Modal, Pressable, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { Easing, useSharedValue, withTiming } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Text, TextInput } from '@/components/AppText';
 import { Wheel } from '@/components/chat/Wheel';
+import { Button } from '@/components/ui/Button';
 import { colors, radius } from '@/constants/theme';
 import {
   WHEEL_MODES,
@@ -199,7 +191,7 @@ export function WheelSheet({ game, entries, title, meId, canManage, people, onCl
             {isFood && game.status === 'collecting' && (
               <View style={styles.section}>
                 <Text style={styles.label}>
-                  Thêm món ({myCount}/{MAX_PER_PERSON} món của bạn)
+                  Thêm món · {myCount}/{MAX_PER_PERSON}
                 </Text>
                 <View style={styles.inputRow}>
                   <TextInput
@@ -216,13 +208,7 @@ export function WheelSheet({ game, entries, title, meId, canManage, people, onCl
                     blurOnSubmit={false}
                     onSubmitEditing={addDish}
                   />
-                  <Pressable
-                    style={[styles.addBtn, (!dish.trim() || busy) && styles.dim]}
-                    onPress={addDish}
-                    disabled={busy || !dish.trim()}
-                  >
-                    <Text style={styles.addText}>Thêm</Text>
-                  </Pressable>
+                  <Button label="Thêm" disabled={!dish.trim()} loading={busy} onPress={addDish} />
                 </View>
               </View>
             )}
@@ -230,7 +216,7 @@ export function WheelSheet({ game, entries, title, meId, canManage, people, onCl
             {/* Các ô */}
             {entries.length > 0 && (
               <View style={styles.section}>
-                <Text style={styles.label}>{game.mode === 'pay' ? 'Người tham gia' : 'Các món'} ({entries.length})</Text>
+                <Text style={styles.label}>{game.mode === 'pay' ? 'Người tham gia' : 'Các món'} · {entries.length}</Text>
                 <View style={styles.chips}>
                   {entries.map((e) => {
                     const out = e.eliminated_order != null;
@@ -267,42 +253,29 @@ export function WheelSheet({ game, entries, title, meId, canManage, people, onCl
           {/* Nút hành động */}
           {game.status === 'collecting' &&
             (isCreator ? (
-              <Pressable
-                style={[styles.primary, (entries.length < 2 || busy) && styles.dim]}
+              <Button
+                label={entries.length < 2 ? 'Cần ít nhất 2 món' : `Bắt đầu quay · ${entries.length} món`}
+                size="lg"
+                full
+                loading={busy}
+                disabled={entries.length < 2}
                 onPress={() => run(() => startWheel(game.id))}
-                disabled={entries.length < 2 || busy}
-              >
-                {busy ? (
-                  <ActivityIndicator color={colors.onAccent} />
-                ) : (
-                  <Text style={styles.primaryText}>
-                    {entries.length < 2 ? 'Cần ít nhất 2 món để bắt đầu' : `Bắt đầu quay (${entries.length} món)`}
-                  </Text>
-                )}
-              </Pressable>
+              />
             ) : (
-              <Text style={styles.wait}>Chờ {creatorName} bấm “Bắt đầu quay”…</Text>
+              <Text style={styles.wait}>Chờ {creatorName} bắt đầu…</Text>
             ))}
 
           {game.status === 'ready' && (
-            <Pressable
-              style={[styles.primary, (busy || spinning) && styles.dim]}
+            <Button
+              label="🎡 Quay!"
+              size="lg"
+              full
+              loading={busy || spinning}
               onPress={() => run(() => spinWheel(game.id))}
-              disabled={busy || spinning}
-            >
-              {busy || spinning ? (
-                <ActivityIndicator color={colors.onAccent} />
-              ) : (
-                <Text style={styles.primaryText}>🎡 Quay!</Text>
-              )}
-            </Pressable>
+            />
           )}
 
-          {game.status === 'done' && (
-            <Pressable style={[styles.primary, styles.ghostBtn]} onPress={onClose}>
-              <Text style={styles.ghostText}>Đóng</Text>
-            </Pressable>
-          )}
+          {game.status === 'done' && <Button label="Đóng" variant="secondary" size="lg" full onPress={onClose} />}
         </View>
       </KeyboardAvoidingView>
     </Modal>
@@ -356,15 +329,6 @@ const styles = StyleSheet.create({
     height: 48,
     fontSize: 16,
   },
-  addBtn: {
-    paddingHorizontal: 18,
-    height: 48,
-    borderRadius: radius.pill,
-    backgroundColor: colors.accent,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  addText: { color: colors.onAccent, fontWeight: '800', fontSize: 15 },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
   chipLabel: { flexShrink: 1 },
   chip: {
@@ -385,16 +349,5 @@ const styles = StyleSheet.create({
   chipTextOut: { textDecorationLine: 'line-through', color: colors.textMuted },
   sub: { color: colors.textMuted, fontSize: 13 },
   error: { color: colors.danger, fontSize: 14, fontWeight: '600' },
-  primary: {
-    height: 52,
-    borderRadius: radius.pill,
-    backgroundColor: colors.accent,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  primaryText: { color: colors.onAccent, fontWeight: '800', fontSize: 17 },
-  ghostBtn: { backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border },
-  ghostText: { color: colors.text, fontWeight: '800', fontSize: 16 },
   wait: { color: colors.textMuted, textAlign: 'center', fontSize: 14, paddingVertical: 14 },
-  dim: { opacity: 0.55 },
 });

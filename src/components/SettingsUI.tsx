@@ -4,7 +4,7 @@ import { Pressable, StyleSheet, View } from 'react-native';
 
 import { Text } from '@/components/AppText';
 import { ICON_BUTTON_SIZE, IconButton } from '@/components/IconButton';
-import { colors } from '@/constants/theme';
+import { colors, type } from '@/constants/theme';
 import { goBack } from '@/lib/navigation';
 
 type IconName = ComponentProps<typeof Ionicons>['name'];
@@ -85,13 +85,7 @@ const styles = StyleSheet.create({
   title: { flex: 1, textAlign: 'center', color: colors.text, fontSize: 17, fontWeight: '700' },
   headerSpacer: { width: ICON_BUTTON_SIZE },
   section: { gap: 8 },
-  sectionTitle: {
-    color: colors.textMuted,
-    fontWeight: '700',
-    fontSize: 13,
-    textTransform: 'uppercase',
-    marginLeft: 4,
-  },
+  sectionTitle: { ...type.overline, color: colors.textMuted, marginLeft: 4 },
   card: {
     backgroundColor: colors.surface,
     borderWidth: 1,

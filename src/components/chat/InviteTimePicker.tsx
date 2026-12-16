@@ -1,8 +1,7 @@
 import { useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { ScrollView, StyleSheet, View } from 'react-native';
 
-import { Text } from '@/components/AppText';
-import { colors, radius } from '@/constants/theme';
+import { Chip } from '@/components/ui/Chip';
 
 const DAY_LABELS = ['Hôm nay', 'Ngày mai', 'Ngày kia'];
 const FIRST_HOUR = 6;
@@ -42,22 +41,21 @@ export function InviteTimePicker({ value, onChange }: Props) {
   return (
     <View style={styles.wrap}>
       <View style={styles.dayRow}>
-        <Chip label="Không hẹn giờ" active={!value} onPress={() => onChange(null)} />
+        <Chip label="Không hẹn giờ" selected={!value} onPress={() => onChange(null)} />
         {DAY_LABELS.map((label, i) => (
-          <Chip key={label} label={label} active={!!value && day === i} onPress={() => pickDay(i)} />
+          <Chip key={label} label={label} selected={!!value && day === i} onPress={() => pickDay(i)} />
         ))}
       </View>
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.slots}>
         {SLOTS.map(({ h, m }) => {
           const slot = atSlot(day, h, m);
           const past = slot.getTime() <= now;
-          const active = !!value && value.getTime() === slot.getTime();
           return (
             <Chip
               key={`${h}:${m}`}
               small
               label={`${pad(h)}:${pad(m)}`}
-              active={active}
+              selected={!!value && value.getTime() === slot.getTime()}
               disabled={past}
               onPress={() => onChange(slot)}
             />
@@ -68,46 +66,8 @@ export function InviteTimePicker({ value, onChange }: Props) {
   );
 }
 
-function Chip({
-  label,
-  active,
-  disabled,
-  small,
-  onPress,
-}: {
-  label: string;
-  active: boolean;
-  disabled?: boolean;
-  small?: boolean;
-  onPress: () => void;
-}) {
-  return (
-    <Pressable
-      onPress={onPress}
-      disabled={disabled}
-      accessibilityState={{ selected: active, disabled }}
-      style={[styles.chip, small && styles.chipSmall, active && styles.chipOn, disabled && styles.chipOff]}
-    >
-      <Text style={[styles.chipText, active && styles.chipTextOn]}>{label}</Text>
-    </Pressable>
-  );
-}
-
 const styles = StyleSheet.create({
   wrap: { gap: 8 },
   dayRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
-  slots: { gap: 6, paddingRight: 8 },
-  chip: {
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.border,
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-    borderRadius: radius.pill,
-  },
-  chipSmall: { paddingHorizontal: 11, paddingVertical: 6 },
-  chipOn: { backgroundColor: colors.accent, borderColor: colors.accent },
-  chipOff: { opacity: 0.35 },
-  chipText: { color: colors.text, fontWeight: '700', fontSize: 13 },
-  chipTextOn: { color: colors.onAccent },
+  slots: { gap: 6, paddingRight: 8, paddingVertical: 2 },
 });

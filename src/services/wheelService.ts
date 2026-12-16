@@ -35,19 +35,19 @@ export const WHEEL_MODES: Record<
 > = {
   pay: {
     label: 'Chọn người',
-    hint: 'Chọn người tham gia rồi quay — ai trúng là người được chọn (vd: ai trả tiền, ai đi mua nước…).',
+    hint: 'Ai trúng là người được chọn.',
     defaultTitle: 'Ai trả tiền?',
     icon: 'cash-outline',
   },
   food_elim: {
     label: 'Chọn món — loại dần',
-    hint: 'Mỗi người thêm nhiều món. Mỗi lần quay loại 1 món, món cuối cùng được chọn.',
+    hint: 'Mỗi lần quay loại 1 món, món cuối cùng được chọn.',
     defaultTitle: 'Ăn gì đây?',
     icon: 'trophy-outline',
   },
   food_spin: {
     label: 'Chọn món — quay 1 lần',
-    hint: 'Mỗi người thêm nhiều món. Quay một lần, món trúng là món được chọn.',
+    hint: 'Quay một lần, món trúng là món được chọn.',
     defaultTitle: 'Ăn gì đây?',
     icon: 'restaurant-outline',
   },

@@ -1,17 +1,11 @@
 import { useState } from 'react';
-import {
-  ActivityIndicator,
-  KeyboardAvoidingView,
-  Modal,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  View,
-} from 'react-native';
+import { KeyboardAvoidingView, Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Text, TextInput } from '@/components/AppText';
-import { colors, radius } from '@/constants/theme';
+import { Button } from '@/components/ui/Button';
+import { Chip } from '@/components/ui/Chip';
+import { colors } from '@/constants/theme';
 import { MAX_AMOUNT, formatMoney, parseAmount } from '@/lib/money';
 import type { BillItem, BillItemInput } from '@/services/chatService';
 
@@ -53,7 +47,7 @@ export function BillItemSheet({ people, item, onClose, onSave, onDelete }: Props
   const save = async () => {
     setError(null);
     if (!name.trim()) return setError('Nhập tên người ăn.');
-    if (amount === null || amount > MAX_AMOUNT) return setError('Số tiền chưa hợp lệ (vd: 50000, 50k, 1.5tr).');
+    if (amount === null || amount > MAX_AMOUNT) return setError('Số tiền chưa hợp lệ.');
     setBusy(true);
     try {
       await onSave({
@@ -93,14 +87,9 @@ export function BillItemSheet({ people, item, onClose, onSave, onDelete }: Props
             <Text style={styles.label}>Người ăn</Text>
             {people.length > 0 && (
               <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips}>
-                {people.map((p) => {
-                  const on = userId === p.id;
-                  return (
-                    <Pressable key={p.id} style={[styles.chip, on && styles.chipOn]} onPress={() => pickPerson(p)}>
-                      <Text style={[styles.chipText, on && styles.chipTextOn]}>{p.display_name}</Text>
-                    </Pressable>
-                  );
-                })}
+                {people.map((p) => (
+                  <Chip key={p.id} label={p.display_name} selected={userId === p.id} onPress={() => pickPerson(p)} />
+                ))}
               </ScrollView>
             )}
             <TextInput
@@ -144,17 +133,19 @@ export function BillItemSheet({ people, item, onClose, onSave, onDelete }: Props
 
           <View style={styles.actions}>
             {onDelete && (
-              <Pressable style={styles.deleteBtn} onPress={remove} disabled={busy}>
+              <Pressable
+                style={styles.deleteBtn}
+                onPress={remove}
+                disabled={busy}
+                accessibilityRole="button"
+                accessibilityState={{ disabled: busy }}
+              >
                 <Text style={styles.deleteText}>Xoá dòng</Text>
               </Pressable>
             )}
             <View style={styles.flex} />
-            <Pressable style={styles.ghost} onPress={onClose} disabled={busy}>
-              <Text style={styles.ghostText}>Huỷ</Text>
-            </Pressable>
-            <Pressable style={[styles.save, busy && styles.dim]} onPress={save} disabled={busy}>
-              {busy ? <ActivityIndicator color={colors.onAccent} /> : <Text style={styles.saveText}>Lưu</Text>}
-            </Pressable>
+            <Button label="Huỷ" variant="ghost" disabled={busy} onPress={onClose} />
+            <Button label="Lưu" loading={busy} onPress={save} />
           </View>
         </View>
       </KeyboardAvoidingView>
@@ -181,18 +172,7 @@ const styles = StyleSheet.create({
   title: { color: colors.text, fontSize: 18, fontWeight: '800' },
   body: { gap: 8, paddingBottom: 8 },
   label: { color: colors.text, fontWeight: '700', fontSize: 14, marginTop: 4 },
-  chips: { gap: 6 },
-  chip: {
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.border,
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    borderRadius: radius.pill,
-  },
-  chipOn: { backgroundColor: colors.accent, borderColor: colors.accent },
-  chipText: { color: colors.text, fontWeight: '600', fontSize: 14 },
-  chipTextOn: { color: colors.onAccent },
+  chips: { gap: 6, paddingVertical: 2 },
   input: {
     backgroundColor: colors.surface,
     borderWidth: 1,
@@ -207,17 +187,6 @@ const styles = StyleSheet.create({
   hint: { color: colors.accent, fontWeight: '700', fontSize: 13 },
   error: { color: colors.danger, fontSize: 14 },
   actions: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  deleteBtn: { height: 46, justifyContent: 'center', paddingHorizontal: 6 },
+  deleteBtn: { height: 44, justifyContent: 'center', paddingHorizontal: 6 },
   deleteText: { color: colors.danger, fontWeight: '800', fontSize: 15 },
-  ghost: { paddingHorizontal: 16, height: 46, justifyContent: 'center' },
-  ghostText: { color: colors.textMuted, fontWeight: '700', fontSize: 15 },
-  save: {
-    backgroundColor: colors.accent,
-    paddingHorizontal: 28,
-    height: 46,
-    borderRadius: radius.pill,
-    justifyContent: 'center',
-  },
-  saveText: { color: colors.onAccent, fontWeight: '800', fontSize: 15 },
-  dim: { opacity: 0.6 },
 });

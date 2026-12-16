@@ -99,6 +99,8 @@ export const type = {
   body: { fontSize: 15, lineHeight: 21, fontWeight: '400' },
   label: { fontSize: 13, lineHeight: 18, fontWeight: '600' },
   caption: { fontSize: 12, lineHeight: 16, fontWeight: '500' },
+  /** Tiêu đề mục nhỏ, viết hoa (VD: "MÓN NÊN THỬ") */
+  overline: { fontSize: 12, lineHeight: 16, fontWeight: '700', textTransform: 'uppercase', letterSpacing: 0.6 },
 } as const;
 
 /** Bóng rất nhẹ cho nút tròn, chip nổi trên bản đồ */

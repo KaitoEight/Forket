@@ -30,8 +30,9 @@ import { MustTryButton } from '@/components/MustTryButton';
 import { WhatToEatSheet } from '@/components/WhatToEatSheet';
 import { useShake } from '@/hooks/useShake';
 import { StarRating } from '@/components/StarRating';
+import { Chip } from '@/components/ui/Chip';
 import { MAX_PLACE_TAGS, placeInGroup, tagLabel, tagsInGroup, useCategories, type PlaceGroup } from '@/constants/placeTags';
-import { colors, radius, shadow, statusBarStyle } from '@/constants/theme';
+import { colors, radius, shadow, shadowSm, statusBarStyle, type } from '@/constants/theme';
 import { useAuth, type Profile } from '@/lib/auth';
 import { fetchFriends } from '@/services/friendService';
 import { formatMoney } from '@/lib/money';
@@ -691,30 +692,12 @@ export default function MapScreen() {
         ) : (
           <>
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips}>
-              <Chip icon="dice" label="Hôm nay ăn gì?" onPress={() => setEatOpen(true)} />
-              <Chip
-                icon="people"
-                label={people.length > 0 ? `Bạn bè · ${people.length}` : 'Quán bạn bè đi'}
-                active={people.length > 0}
-                onPress={() => setPeopleOpen(true)}
-                caret
-              />
-              {categories.groups.map((g) => (
-                <Chip
-                  key={g.key}
-                  icon={g.icon as React.ComponentProps<typeof Ionicons>['name']}
-                  label={g.label}
-                  active={group === g.key}
-                  onPress={() => chooseGroup(g.key)}
-                />
-              ))}
-              <Chip icon="heart" label="Yêu thích" active={onlyFav} onPress={toggleFavFilter} />
-              <Chip icon="camera" label="Có ảnh" active={onlyPhotos} onPress={() => setOnlyPhotos((v) => !v)} />
-              <Chip icon="star" label="Ngon 4★+" active={onlyTop} onPress={() => setOnlyTop((v) => !v)} />
+              {/* Đang lọc → nút bỏ lọc đứng đầu hàng cho dễ thấy */}
               {filterActive && (
                 <Chip
                   icon="close"
                   label="Bỏ lọc"
+                  accessibilityLabel="Bỏ hết bộ lọc"
                   onPress={() => {
                     setGroup(null);
                     setSubTags([]);
@@ -725,6 +708,25 @@ export default function MapScreen() {
                   }}
                 />
               )}
+              <Chip
+                icon="people"
+                label={people.length > 0 ? `Bạn bè · ${people.length}` : 'Quán bạn bè đi'}
+                selected={people.length > 0}
+                onPress={() => setPeopleOpen(true)}
+                caret
+              />
+              {categories.groups.map((g) => (
+                <Chip
+                  key={g.key}
+                  icon={g.icon as React.ComponentProps<typeof Ionicons>['name']}
+                  label={g.label}
+                  selected={group === g.key}
+                  onPress={() => chooseGroup(g.key)}
+                />
+              ))}
+              <Chip icon="heart" label="Yêu thích" selected={onlyFav} onPress={toggleFavFilter} />
+              <Chip icon="camera" label="Có ảnh" selected={onlyPhotos} onPress={() => setOnlyPhotos((v) => !v)} />
+              <Chip icon="star" label="Ngon 4★+" selected={onlyTop} onPress={() => setOnlyTop((v) => !v)} />
             </ScrollView>
             {group && (
               <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips}>
@@ -733,7 +735,7 @@ export default function MapScreen() {
                     key={t.key}
                     small
                     label={t.label}
-                    active={subTags.includes(t.key)}
+                    selected={subTags.includes(t.key)}
                     onPress={() =>
                       setSubTags((cur) => (cur.includes(t.key) ? cur.filter((k) => k !== t.key) : [...cur, t.key]))
                     }
@@ -762,9 +764,20 @@ export default function MapScreen() {
         )}
       </View>
 
-      {/* Nút về vị trí của tôi */}
+      {/* Nút nổi bên phải: "Ăn gì?" (random quán, ẩn khi đang mở thẻ quán) và về vị trí của tôi */}
       {!searchOpen && (
-        <View style={[styles.locateBtn, { bottom: selected ? cardHeight + 12 : 20 }]}>
+        <View style={[styles.fabs, { bottom: selected ? cardHeight + 12 : 20 }]} pointerEvents="box-none">
+          {!selected && (
+            <Pressable
+              style={({ pressed }) => [styles.dice, pressed && styles.dicePressed]}
+              onPress={() => setEatOpen(true)}
+              accessibilityRole="button"
+              accessibilityLabel="Hôm nay ăn gì? Chọn ngẫu nhiên một quán"
+            >
+              <Ionicons name="dice" size={18} color={colors.onCaramel} />
+              <Text style={styles.diceText}>Ăn gì?</Text>
+            </Pressable>
+          )}
           <IconButton icon="locate" label="Vị trí của tôi" onPress={goToMe} />
         </View>
       )}
@@ -1018,36 +1031,6 @@ export default function MapScreen() {
   );
 }
 
-function Chip({
-  icon,
-  label,
-  active,
-  onPress,
-  small,
-  caret,
-}: {
-  icon?: React.ComponentProps<typeof Ionicons>['name'];
-  label: string;
-  active?: boolean;
-  onPress: () => void;
-  small?: boolean;
-  caret?: boolean;
-}) {
-  return (
-    <Pressable
-      style={({ pressed }) => [styles.chip, small && styles.chipSmall, active && styles.chipActive, pressed && styles.chipPressed]}
-      onPress={onPress}
-      hitSlop={4}
-      accessibilityRole="button"
-      accessibilityState={{ selected: !!active }}
-    >
-      {icon && <Ionicons name={icon} size={13} color={active ? colors.onAccent : colors.caramel} />}
-      <Text style={[styles.chipText, active && styles.chipTextActive]}>{label}</Text>
-      {caret && <Ionicons name="chevron-down" size={12} color={active ? colors.onAccent : colors.textMuted} />}
-    </Pressable>
-  );
-}
-
 /** Bảng dưới ô tìm kiếm: chưa gõ → quán đi gần đây / đi nhiều nhất; đã gõ → kết quả */
 function SearchPanel({
   query,
@@ -1197,22 +1180,6 @@ const styles = StyleSheet.create({
   },
   searchInput: { flex: 1, color: colors.text, fontSize: 15, height: '100%' },
   chips: { paddingHorizontal: 16, gap: 8 },
-  chip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.border,
-    paddingHorizontal: 14,
-    height: 36,
-    borderRadius: radius.pill,
-  },
-  chipSmall: { height: 32, paddingHorizontal: 12 },
-  chipActive: { backgroundColor: colors.accent, borderColor: colors.accent },
-  chipPressed: { opacity: 0.75 },
-  chipText: { color: colors.text, fontWeight: '700', fontSize: 13 },
-  chipTextActive: { color: colors.onAccent },
   statusPill: {
     alignSelf: 'center',
     flexDirection: 'row',
@@ -1234,15 +1201,7 @@ const styles = StyleSheet.create({
     ...shadow,
   },
   panelBody: { paddingVertical: 8 },
-  panelTitle: {
-    color: colors.textMuted,
-    fontSize: 12,
-    fontWeight: '700',
-    textTransform: 'uppercase',
-    marginHorizontal: 16,
-    marginTop: 8,
-    marginBottom: 2,
-  },
+  panelTitle: { ...type.overline, color: colors.textMuted, marginHorizontal: 16, marginTop: 8, marginBottom: 2 },
   panelEmpty: { color: colors.textMuted, fontSize: 14, textAlign: 'center', padding: 20, lineHeight: 20 },
   panelLoader: { marginVertical: 20 },
   resultRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16, paddingVertical: 8 },
@@ -1257,7 +1216,19 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   resultTitle: { color: colors.text, fontWeight: '700', fontSize: 15 },
-  locateBtn: { position: 'absolute', right: 16 },
+  fabs: { position: 'absolute', right: 16, alignItems: 'flex-end', gap: 10 },
+  dice: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    height: 44,
+    paddingHorizontal: 14,
+    borderRadius: radius.pill,
+    backgroundColor: colors.caramel,
+    ...shadowSm,
+  },
+  dicePressed: { opacity: 0.85, transform: [{ scale: 0.97 }] },
+  diceText: { color: colors.onCaramel, fontWeight: '800', fontSize: 14 },
   cardWrap: { position: 'absolute', left: 0, right: 0, bottom: 0 },
   card: {
     backgroundColor: colors.surface,
@@ -1309,7 +1280,7 @@ const styles = StyleSheet.create({
   infoItem: { flexDirection: 'row', alignItems: 'center', gap: 5 },
   infoLine: { color: colors.text, fontSize: 13, fontWeight: '600' },
   dishBlock: { gap: 6, paddingHorizontal: 16 },
-  dishTitle: { color: colors.textMuted, fontSize: 12, fontWeight: '700', textTransform: 'uppercase' },
+  dishTitle: { ...type.overline, color: colors.textMuted },
   tagRowInner: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
   dishChip: { backgroundColor: colors.caramelSoft, borderRadius: radius.pill, paddingHorizontal: 12, paddingVertical: 6 },
   dishChipText: { color: colors.brown, fontSize: 13, fontWeight: '700' },

@@ -2,7 +2,7 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import { Image } from 'expo-image';
 import { router, useFocusEffect } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import { useCallback, useState, type ComponentProps } from 'react';
+import { useCallback, useState } from 'react';
 import {
   ActivityIndicator,
   Pressable,
@@ -23,8 +23,9 @@ import { PostViewer } from '@/components/PostViewer';
 import { PlaceRow } from '@/components/PlaceRow';
 import { ShareCardSheet, canShareCard, type ShareCardPost } from '@/components/ShareCardSheet';
 import { StarRating } from '@/components/StarRating';
-import { EmptyArt } from '@/components/EmptyArt';
 import { TabHeader } from '@/components/TabHeader';
+import { EmptyState } from '@/components/ui/EmptyState';
+import { SegmentedControl, type SegmentOption } from '@/components/ui/SegmentedControl';
 import { colors, radius, shadowSm, statusBarStyle, type } from '@/constants/theme';
 import { usePlacesByIds } from '@/hooks/usePlacesByIds';
 import { useAuth } from '@/lib/auth';
@@ -44,6 +45,12 @@ import { appAlert } from '@/lib/appAlert';
 import { formatMoney } from '@/lib/money';
 
 type Section = 'posts' | 'saved' | 'reviews';
+
+const SECTIONS: SegmentOption<Section>[] = [
+  { key: 'posts', label: 'Check-in', icon: 'camera-outline' },
+  { key: 'saved', label: 'Đã lưu', icon: 'heart-outline' },
+  { key: 'reviews', label: 'Đánh giá', icon: 'star-outline' },
+];
 
 export default function ProfileScreen() {
   const insets = useSafeAreaInsets();
@@ -316,19 +323,17 @@ export default function ProfileScreen() {
         </View>
 
         {/* Chuyển giữa ảnh món ăn, quán đã lưu và đánh giá */}
-        <View style={styles.segment}>
-          <SegmentButton label="Món đã check-in" active={section === 'posts'} onPress={() => setSection('posts')} />
-          <SegmentButton label="Quán đã lưu" active={section === 'saved'} onPress={() => setSection('saved')} />
-          <SegmentButton label="Đánh giá" active={section === 'reviews'} onPress={() => setSection('reviews')} />
-        </View>
+        <SegmentedControl options={SECTIONS} value={section} onChange={setSection} />
 
         {loading ? (
           <ActivityIndicator color={colors.accent} style={styles.loader} />
         ) : section === 'posts' ? (
           posts.length === 0 ? (
-            <Empty
+            <EmptyState
+              compact
               icon="camera-outline"
-              text="Chưa có món nào"
+              title="Chưa có món nào"
+              action={{ label: 'Check-in', icon: 'camera', onPress: () => router.push('/camera') }}
             />
           ) : (
             <View style={styles.grid}>
@@ -339,6 +344,8 @@ export default function ProfileScreen() {
                   onPress={() => setViewerIndex(i)}
                   onLongPress={() => confirmDelete(p)}
                   delayLongPress={450}
+                  accessibilityRole="button"
+                  accessibilityLabel={p.place?.name ? `Ảnh ở ${p.place.name}` : 'Ảnh check-in'}
                 >
                   <Image
                     source={{ uri: p.thumb_url ?? p.image_url }}
@@ -358,10 +365,7 @@ export default function ProfileScreen() {
           saved.loading ? (
             <ActivityIndicator color={colors.accent} style={styles.loader} />
           ) : saved.rows.length === 0 ? (
-            <Empty
-              icon="heart-outline"
-              text="Chưa lưu quán nào"
-            />
+            <EmptyState compact icon="heart-outline" title="Chưa lưu quán nào" />
           ) : (
             <View>
               {saved.rows.map((place) => (
@@ -370,7 +374,7 @@ export default function ProfileScreen() {
             </View>
           )
         ) : reviews.length === 0 ? (
-          <Empty icon="star-outline" text="Chưa đánh giá quán nào" />
+          <EmptyState compact icon="star-outline" title="Chưa đánh giá quán nào" />
         ) : (
           <View style={styles.reviewList}>
             {reviews.map((r, ri) => {
@@ -480,36 +484,14 @@ function Stat({ value, label, onPress }: { value: number; label: string; onPress
       style={({ pressed }) => [styles.stat, pressed && styles.pressed]}
       onPress={onPress}
       disabled={!onPress}
+      accessibilityRole={onPress ? 'button' : 'text'}
+      accessibilityLabel={`${value} ${label}`}
     >
       <Text style={styles.statValue}>{value}</Text>
       <Text style={styles.statLabel} numberOfLines={1}>
         {label}
       </Text>
     </Pressable>
-  );
-}
-
-function SegmentButton({ label, active, onPress }: { label: string; active: boolean; onPress: () => void }) {
-  return (
-    <Pressable style={[styles.segmentBtn, active && styles.segmentBtnActive]} onPress={onPress}>
-      <Text
-        style={[styles.segmentText, active && styles.segmentTextActive]}
-        numberOfLines={1}
-        adjustsFontSizeToFit
-        minimumFontScale={0.8}
-      >
-        {label}
-      </Text>
-    </Pressable>
-  );
-}
-
-function Empty({ icon, text }: { icon: ComponentProps<typeof EmptyArt>['icon']; text: string }) {
-  return (
-    <View style={styles.empty}>
-      <EmptyArt icon={icon} size={80} />
-      <Text style={styles.emptyText}>{text}</Text>
-    </View>
   );
 }
 
@@ -584,21 +566,6 @@ const styles = StyleSheet.create({
   navText: { flex: 1, gap: 1 },
   navTitle: { color: colors.text, fontWeight: '800', fontSize: 14 },
   navSub: { color: colors.textMuted, fontWeight: '500', fontSize: 12 },
-  segment: { flexDirection: 'row', borderBottomWidth: 1, borderBottomColor: colors.border },
-  segmentBtn: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: 4,
-    paddingVertical: 12,
-    borderBottomWidth: 3,
-    borderBottomColor: 'transparent',
-    marginBottom: -1,
-  },
-  segmentBtnActive: { borderBottomColor: colors.accent },
-  segmentText: { color: colors.textMuted, fontWeight: '700', fontSize: 13, textAlign: 'center' },
-  segmentTextActive: { color: colors.accent },
   loader: { marginTop: 24 },
   grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   tile: { borderRadius: 16, overflow: 'hidden', backgroundColor: colors.surfaceHigh, justifyContent: 'flex-end' },
@@ -643,6 +610,4 @@ const styles = StyleSheet.create({
   reviewTime: { color: colors.textMuted, fontSize: 11 },
   reviewDish: { color: colors.text, fontSize: 13, fontWeight: '600' },
   reviewComment: { color: colors.text, fontSize: 14, lineHeight: 20 },
-  empty: { alignItems: 'center', gap: 8, paddingVertical: 32 },
-  emptyText: { color: colors.textMuted, fontSize: 14, textAlign: 'center', lineHeight: 20 },
 });

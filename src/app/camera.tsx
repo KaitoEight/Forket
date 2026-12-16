@@ -25,6 +25,7 @@ import { LocationPickerSheet } from '@/components/LocationPickerSheet';
 import { PostVideo } from '@/components/PostVideo';
 import { StarRating } from '@/components/StarRating';
 import { TagPicker } from '@/components/TagPicker';
+import { Chip } from '@/components/ui/Chip';
 import { colors, radius, statusBarStyle } from '@/constants/theme';
 import { useKeyboardVisible } from '@/hooks/useKeyboardVisible';
 import { usePinch } from '@/hooks/usePinch';
@@ -631,30 +632,22 @@ export default function CameraScreen() {
                 {nearby.map((p) => {
                   const selected = choice?.kind === 'existing' && choice.place.id === p.id;
                   return (
-                    <Pressable
+                    <Chip
                       key={p.id}
-                      style={[styles.chip, selected && styles.chipSelected]}
+                      icon="restaurant"
+                      label={`${p.name} · ${Math.round(p.distance_meters)}m`}
+                      selected={selected}
                       onPress={() => setChoice(selected ? null : { kind: 'existing', place: p })}
-                    >
-                      <Text style={[styles.chipText, selected && styles.chipTextSelected]}>
-                        🍽️ {p.name} · {Math.round(p.distance_meters)}m
-                      </Text>
-                    </Pressable>
+                    />
                   );
                 })}
-                <Pressable
+                <Chip
+                  icon="add"
+                  label="Quán mới"
+                  selected={choice?.kind === 'new'}
                   disabled={!loc}
-                  style={[
-                    styles.chip,
-                    choice?.kind === 'new' && styles.chipSelected,
-                    !loc && styles.chipDisabled,
-                  ]}
                   onPress={() => setChoice(choice?.kind === 'new' ? null : { kind: 'new' })}
-                >
-                  <Text style={[styles.chipText, choice?.kind === 'new' && styles.chipTextSelected]}>
-                    ＋ Quán mới
-                  </Text>
-                </Pressable>
+                />
               </ScrollView>
 
               {choice?.kind === 'new' && (
@@ -953,18 +946,6 @@ const styles = StyleSheet.create({
   priceInput: { width: 110, marginHorizontal: 0 },
   placePicker: { width: '100%', gap: 10 },
   chips: { paddingHorizontal: 16, gap: 8 },
-  chip: {
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.border,
-    paddingHorizontal: 14,
-    paddingVertical: 9,
-    borderRadius: radius.pill,
-  },
-  chipSelected: { backgroundColor: colors.accent, borderColor: colors.accent },
-  chipDisabled: { opacity: 0.4 },
-  chipText: { color: colors.text, fontWeight: '600', fontSize: 13 },
-  chipTextSelected: { color: colors.onAccent },
   newPlaceInput: {
     marginHorizontal: 16,
     backgroundColor: colors.surface,

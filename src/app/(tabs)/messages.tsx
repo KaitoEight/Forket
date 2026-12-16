@@ -10,8 +10,8 @@ import { Avatar } from '@/components/Avatar';
 import { GroupAvatar } from '@/components/GroupAvatar';
 import { IconButton } from '@/components/IconButton';
 import { TabHeader } from '@/components/TabHeader';
-import { EmptyArt } from '@/components/EmptyArt';
-import { colors, radius, shadowSm, statusBarStyle } from '@/constants/theme';
+import { EmptyState } from '@/components/ui/EmptyState';
+import { colors, radius, shadowSm, statusBarStyle, type } from '@/constants/theme';
 import { useAuth } from '@/lib/auth';
 import { daysFromToday, formatInviteTime } from '@/lib/inviteTime';
 import {
@@ -110,17 +110,13 @@ export default function ChatListScreen() {
       {loading ? (
         <ActivityIndicator color={colors.text} style={styles.loader} />
       ) : error ? (
-        <View style={styles.empty}>
-          <Text style={styles.emptyText}>{`Không tải được: ${error}`}</Text>
-        </View>
+        <EmptyState icon="cloud-offline-outline" tone="danger" title={`Không tải được: ${error}`} />
       ) : items.length === 0 ? (
-        <View style={styles.empty}>
-          <EmptyArt icon="chatbubbles-outline" />
-          <Text style={styles.emptyText}>Chưa có tin nhắn</Text>
-          <Pressable style={styles.primaryBtn} onPress={() => router.push('/friends')}>
-            <Text style={styles.primaryText}>Tìm bạn bè</Text>
-          </Pressable>
-        </View>
+        <EmptyState
+          icon="chatbubbles-outline"
+          title="Chưa có tin nhắn"
+          action={{ label: 'Tìm bạn bè', icon: 'person-add', onPress: () => router.push('/friends') }}
+        />
       ) : (
         <FlatList
           data={items}
@@ -146,6 +142,8 @@ export default function ChatListScreen() {
                 style={({ pressed }) => [styles.row, pressed && styles.rowPressed]}
                 onPress={() => open(item)}
                 disabled={isOpening}
+                accessibilityRole="button"
+                accessibilityLabel={unread ? `${item.title}, ${item.unread} tin chưa đọc` : item.title}
               >
                 {item.is_group ? (
                   <GroupAvatar uri={item.other_avatar_url} size={52} />
@@ -240,7 +238,7 @@ function UpcomingPlans({ invites, conversations }: { invites: UpcomingInvite[]; 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.bg },
   plans: { paddingTop: 4, paddingBottom: 12, gap: 8 },
-  plansTitle: { color: colors.textMuted, fontSize: 13, fontWeight: '700', paddingHorizontal: 16 },
+  plansTitle: { ...type.overline, color: colors.textMuted, paddingHorizontal: 16 },
   plansRow: { paddingHorizontal: 16, gap: 10 },
   planCard: {
     width: 232,
@@ -276,15 +274,6 @@ const styles = StyleSheet.create({
   pendingText: { color: colors.caramelText, fontSize: 12, fontWeight: '700' },
   flex: { flex: 1, gap: 4 },
   loader: { marginTop: 32 },
-  empty: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 32, gap: 12 },
-  emptyText: { color: colors.textMuted, fontSize: 15, textAlign: 'center', lineHeight: 22 },
-  primaryBtn: {
-    backgroundColor: colors.accent,
-    paddingHorizontal: 24,
-    paddingVertical: 12,
-    borderRadius: radius.pill,
-  },
-  primaryText: { color: colors.onAccent, fontWeight: '800' },
   row: { flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: 16, paddingVertical: 10 },
   rowPressed: { backgroundColor: colors.surface },
   rowTop: { flexDirection: 'row', alignItems: 'center', gap: 8 },

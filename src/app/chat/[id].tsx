@@ -29,7 +29,6 @@ import { ChatWallpaper } from '@/components/chat/ChatWallpaper';
 import { PlaceMessageCard } from '@/components/chat/PlaceMessageCard';
 import { PlacePickerSheet } from '@/components/chat/PlacePickerSheet';
 import { SaveImageButton } from '@/components/chat/SaveImageButton';
-import { StickerSlot } from '@/components/chat/StickerSlot';
 import { SwipeToReply } from '@/components/chat/SwipeToReply';
 import { WheelCreateDialog } from '@/components/chat/WheelCreateDialog';
 import { WheelMessageCard } from '@/components/chat/WheelMessageCard';
@@ -37,8 +36,10 @@ import { WheelSheet } from '@/components/chat/WheelSheet';
 import { IconButton } from '@/components/IconButton';
 import { FILTERS_SUPPORTED } from '@/components/FilterPreview';
 import { PhotoViewer } from '@/components/PhotoViewer';
-import { EmptyArt } from '@/components/EmptyArt';
-import { colors, radius, statusBarStyle } from '@/constants/theme';
+import { Button } from '@/components/ui/Button';
+import { Chip } from '@/components/ui/Chip';
+import { EmptyState } from '@/components/ui/EmptyState';
+import { colors, statusBarStyle } from '@/constants/theme';
 import { useKeyboardVisible } from '@/hooks/useKeyboardVisible';
 import { useAuth } from '@/lib/auth';
 import { clearChatBackground, DEFAULT_QUICK_EMOJI, firstEmoji, setChatBackground, setQuickEmoji, useChatBackground, useQuickEmoji } from '@/lib/chatPrefs';
@@ -561,7 +562,7 @@ export default function ChatScreen() {
   const openBackgroundMenu = () => {
     if (!conversationId) return;
     Keyboard.dismiss();
-    appAlert('Hình nền chat', 'Chỉ hiện trên máy của bạn, không ảnh hưởng người khác.', [
+    appAlert('Hình nền chat', undefined, [
       { text: 'Chọn ảnh từ thư viện', icon: 'images-outline', onPress: () => void pickBackground('library') },
       { text: 'Chụp ảnh mới', icon: 'camera-outline', onPress: () => void pickBackground('camera') },
       ...(background
@@ -580,7 +581,7 @@ export default function ChatScreen() {
   const saveImage = async (url: string) => {
     try {
       const result = await saveImageToDevice(url);
-      if (result === 'saved') appAlert('Đã lưu ảnh', 'Ảnh đã được lưu vào thư viện của bạn.');
+      if (result === 'saved') appAlert('Đã lưu ảnh');
       else if (result === 'denied') askOpenSettings('Cần quyền lưu ảnh');
     } catch (e: any) {
       appAlert('Không lưu được ảnh', e?.message ?? String(e));
@@ -802,35 +803,19 @@ export default function ChatScreen() {
         {loading ? (
           <ActivityIndicator color={colors.accent} style={styles.flex} />
         ) : removed ? (
-          <View style={styles.emptyWrap}>
-            <Text style={styles.emptyText}>Bạn không còn ở trong cuộc trò chuyện này.</Text>
-          </View>
+          <EmptyState icon="chatbubble-ellipses-outline" title="Bạn không còn ở trong cuộc trò chuyện này" />
         ) : messages.length === 0 && !uploading ? (
-          <Pressable
-            style={styles.emptyWrap}
-            onPress={() => Keyboard.dismiss()}
-          >
-            <EmptyArt icon="restaurant-outline" tone="caramel" />
-            <Text style={styles.emptyText}>
-              {info?.is_group ? 'Chưa có tin nhắn' : `Rủ ${title || 'bạn ấy'} đi ăn nhé`}
-            </Text>
+          <Pressable style={styles.emptyWrap} onPress={() => Keyboard.dismiss()}>
+            <EmptyState
+              icon="restaurant-outline"
+              tone="caramel"
+              title={info?.is_group ? 'Chưa có tin nhắn' : `Rủ ${title || 'bạn ấy'} đi ăn nhé`}
+              compact
+            />
+            {/* Gợi ý mở lời */}
             <View style={styles.starters}>
-              <Pressable
-                accessibilityRole="button"
-                style={({ pressed }) => [styles.starter, pressed && styles.starterPressed]}
-                onPress={() => sendQuick('👋')}
-              >
-                <Text style={styles.starterEmoji}>👋</Text>
-                <Text style={styles.starterText}>Vẫy tay</Text>
-              </Pressable>
-              <Pressable
-                accessibilityRole="button"
-                style={({ pressed }) => [styles.starter, pressed && styles.starterPressed]}
-                onPress={() => setPlaceOpen(true)}
-              >
-                <Ionicons name="restaurant" size={16} color={colors.accentText} />
-                <Text style={styles.starterText}>Rủ đi ăn</Text>
-              </Pressable>
+              <Chip leading={<Text style={styles.starterEmoji}>👋</Text>} label="Vẫy tay" onPress={() => sendQuick('👋')} />
+              <Chip icon="restaurant" label="Rủ đi ăn" onPress={() => setPlaceOpen(true)} />
             </View>
           </Pressable>
         ) : (
@@ -1001,8 +986,6 @@ export default function ChatScreen() {
               multiline
               maxLength={1000}
             />
-            {/* Chỗ dành cho sticker (chưa làm); emoji thì dùng bàn phím emoji của máy */}
-            <StickerSlot />
           </View>
 
           {canSend ? (
@@ -1036,6 +1019,9 @@ export default function ChatScreen() {
               {['😋', '👍', '❤️', '😂', '🔥', '😍', '🤤', '👏'].map((e) => (
                 <Pressable
                   key={e}
+                  accessibilityRole="button"
+                  accessibilityLabel={e}
+                  accessibilityState={{ selected: e === quickEmoji }}
                   style={[styles.quickChoice, e === quickEmoji && styles.quickChoiceOn]}
                   onPress={() => {
                     void setQuickEmoji(e);
@@ -1048,7 +1034,7 @@ export default function ChatScreen() {
             </View>
             <TextInput
               style={styles.billInput}
-              placeholder="Hoặc gõ emoji khác từ bàn phím…"
+              placeholder="Emoji khác…"
               placeholderTextColor={colors.textMuted}
               onChangeText={(v) => {
                 const e = firstEmoji(v);
@@ -1058,15 +1044,15 @@ export default function ChatScreen() {
               }}
             />
             {quickEmoji !== DEFAULT_QUICK_EMOJI && (
-              <Pressable
-                style={styles.billGhost}
+              <Button
+                label={`Đặt lại ${DEFAULT_QUICK_EMOJI}`}
+                variant="ghost"
+                size="sm"
                 onPress={() => {
                   void setQuickEmoji(DEFAULT_QUICK_EMOJI);
                   setQuickOpen(false);
                 }}
-              >
-                <Text style={styles.billGhostText}>Đặt lại {DEFAULT_QUICK_EMOJI}</Text>
-              </Pressable>
+              />
             )}
           </Pressable>
         </Pressable>
@@ -1119,7 +1105,7 @@ export default function ChatScreen() {
               style={styles.billInput}
               value={billTitle}
               onChangeText={setBillTitle}
-              placeholder="Tên bảng (vd: Lẩu tối thứ 6)"
+              placeholder="Tên bảng"
               placeholderTextColor={colors.textMuted}
               maxLength={60}
               autoFocus
@@ -1127,22 +1113,16 @@ export default function ChatScreen() {
               onSubmitEditing={submitBillTitle}
             />
             <View style={styles.billActions}>
-              <Pressable
-                style={styles.billGhost}
+              <Button
+                label="Huỷ"
+                variant="ghost"
+                disabled={billCreating}
                 onPress={() => {
                   setBillTitleOpen(false);
                   setBillRenameId(null);
                 }}
-              >
-                <Text style={styles.billGhostText}>Huỷ</Text>
-              </Pressable>
-              <Pressable style={[styles.billPrimary, billCreating && styles.billDim]} onPress={submitBillTitle} disabled={billCreating}>
-                {billCreating ? (
-                  <ActivityIndicator color={colors.onAccent} />
-                ) : (
-                  <Text style={styles.billPrimaryText}>{billRenameId ? 'Lưu' : 'Tạo bảng'}</Text>
-                )}
-              </Pressable>
+              />
+              <Button label={billRenameId ? 'Lưu' : 'Tạo bảng'} loading={billCreating} onPress={submitBillTitle} />
             </View>
           </View>
         </View>
@@ -1535,18 +1515,6 @@ const styles = StyleSheet.create({
     fontSize: 15,
   },
   billActions: { flexDirection: 'row', justifyContent: 'flex-end', gap: 10 },
-  billGhost: { paddingHorizontal: 16, height: 44, justifyContent: 'center' },
-  billGhostText: { color: colors.textMuted, fontWeight: '700' },
-  billPrimary: {
-    backgroundColor: colors.accent,
-    paddingHorizontal: 22,
-    height: 44,
-    borderRadius: radius.pill,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  billPrimaryText: { color: colors.onAccent, fontWeight: '800', fontSize: 15 },
-  billDim: { opacity: 0.6 },
   senderName: { color: colors.textMuted, fontSize: 12, fontWeight: '700', marginLeft: 12, marginBottom: 2 },
   headerName: { color: colors.text, fontWeight: '800', fontSize: 16 },
   headerSub: { color: colors.textMuted, fontSize: 12 },
@@ -1564,8 +1532,7 @@ const styles = StyleSheet.create({
     borderRadius: 999,
     overflow: 'hidden',
   },
-  emptyWrap: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 32, gap: 10 },
-  emptyText: { color: colors.textMuted, textAlign: 'center', fontSize: 15, lineHeight: 22 },
+  emptyWrap: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 16 },
   // 1 tin = [avatar] + cột nội dung; avatar chỉ hiện ở tin cuối của cụm nhưng luôn chừa chỗ để các tin thẳng hàng
   msgRow: { flexDirection: 'row', alignItems: 'flex-end', gap: 8 },
   rowMine: { alignSelf: 'flex-end' },
@@ -1600,21 +1567,8 @@ const styles = StyleSheet.create({
   seenText: { color: colors.textMuted, fontSize: 12, fontWeight: '600' },
   seenTextOn: { color: colors.accentText },
   // Màn chat trống: gợi ý mở lời
-  starters: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 10, marginTop: 6 },
-  starter: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    height: 44,
-    paddingHorizontal: 18,
-    borderRadius: radius.pill,
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.border,
-  },
-  starterPressed: { backgroundColor: colors.accentSoft, borderColor: colors.accentSoft },
-  starterEmoji: { fontSize: 18 },
-  starterText: { color: colors.text, fontSize: 15, fontWeight: '700' },
+  starters: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 10, marginTop: -12 },
+  starterEmoji: { fontSize: 14, lineHeight: 18 },
   inputBar: {
     flexDirection: 'row',
     alignItems: 'flex-end',

@@ -11,6 +11,7 @@ import { Avatar } from '@/components/Avatar';
 import { IconButton } from '@/components/IconButton';
 import { PostViewer } from '@/components/PostViewer';
 import { ScreenHeader } from '@/components/SettingsUI';
+import { Button } from '@/components/ui/Button';
 import { colors, radius, statusBarStyle } from '@/constants/theme';
 import { useAuth } from '@/lib/auth';
 import { supabase } from '@/lib/supabase';
@@ -382,16 +383,15 @@ function ActionBtn({
   busy?: boolean;
   onPress: () => void;
 }) {
-  const fg = primary ? colors.onAccent : colors.text;
   return (
-    <Pressable
-      style={({ pressed }) => [styles.actionBtn, primary && styles.actionPrimary, (pressed || busy) && styles.dim]}
+    <Button
+      label={label}
+      icon={icon}
+      variant={primary ? 'primary' : 'secondary'}
+      loading={busy}
       onPress={onPress}
-      disabled={busy}
-    >
-      {busy ? <ActivityIndicator size="small" color={fg} /> : <Ionicons name={icon} size={18} color={fg} />}
-      <Text style={[styles.actionText, { color: fg }]}>{label}</Text>
-    </Pressable>
+      style={styles.actionBtn}
+    />
   );
 }
 
@@ -426,19 +426,7 @@ const styles = StyleSheet.create({
   statValue: { color: colors.text, fontSize: 20, fontWeight: '900' },
   statLabel: { color: colors.textMuted, fontSize: 12, fontWeight: '600' },
   actions: { flexDirection: 'row', gap: 10 },
-  actionBtn: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-    height: 48,
-    borderRadius: 16,
-    backgroundColor: colors.surfaceHigh,
-  },
-  actionPrimary: { backgroundColor: colors.accent },
-  actionText: { fontWeight: '800', fontSize: 15 },
-  dim: { opacity: 0.6 },
+  actionBtn: { flex: 1 },
   notice: { alignItems: 'center', gap: 10, paddingVertical: 28, paddingHorizontal: 24 },
   noticeText: { color: colors.textMuted, fontSize: 14, textAlign: 'center', lineHeight: 20 },
   muted: { color: colors.textMuted, fontSize: 13 },

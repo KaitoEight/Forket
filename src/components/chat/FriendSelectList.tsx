@@ -31,6 +31,8 @@ export function FriendSelectList({
             key={f.id}
             style={({ pressed }) => [styles.row, pressed && styles.pressed]}
             onPress={() => onToggle(f.id)}
+            accessibilityRole="checkbox"
+            accessibilityLabel={f.display_name}
             accessibilityState={{ checked: on }}
           >
             <Avatar name={f.display_name} seed={f.username} uri={f.avatar_url} size={42} />

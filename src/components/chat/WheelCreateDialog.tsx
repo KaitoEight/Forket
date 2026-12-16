@@ -1,16 +1,10 @@
 import { useState } from 'react';
-import {
-  ActivityIndicator,
-  KeyboardAvoidingView,
-  Modal,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  View,
-} from 'react-native';
+import { KeyboardAvoidingView, Modal, ScrollView, StyleSheet, View } from 'react-native';
 
 import { Text, TextInput } from '@/components/AppText';
-import { colors, radius } from '@/constants/theme';
+import { Button } from '@/components/ui/Button';
+import { Chip } from '@/components/ui/Chip';
+import { colors } from '@/constants/theme';
 import { WHEEL_MODES, type WheelMode } from '@/services/wheelService';
 
 export type WheelPerson = { id: string; display_name: string };
@@ -33,7 +27,7 @@ export function WheelCreateDialog({ mode, people, meId, onClose, onCreate }: Pro
   const [error, setError] = useState<string | null>(null);
 
   const needPeople = mode === 'pay';
-  const canCreate = !!title.trim() && (!needPeople || picked.size >= 2) && !busy;
+  const canCreate = !!title.trim() && (!needPeople || picked.size >= 2);
 
   const toggle = (id: string) =>
     setPicked((prev) => {
@@ -44,7 +38,7 @@ export function WheelCreateDialog({ mode, people, meId, onClose, onCreate }: Pro
     });
 
   const create = async () => {
-    if (!canCreate) return;
+    if (!canCreate || busy) return;
     setBusy(true);
     setError(null);
     try {
@@ -77,20 +71,17 @@ export function WheelCreateDialog({ mode, people, meId, onClose, onCreate }: Pro
           {needPeople && (
             <>
               <Text style={styles.label}>
-                Ai tham gia? ({picked.size}/{people.length})
+                Ai tham gia? · {picked.size}/{people.length}
               </Text>
               <ScrollView style={styles.peopleScroll} contentContainerStyle={styles.chips} keyboardShouldPersistTaps="handled">
-                {people.map((p) => {
-                  const on = picked.has(p.id);
-                  return (
-                    <Pressable key={p.id} style={[styles.chip, on && styles.chipOn]} onPress={() => toggle(p.id)}>
-                      <Text style={[styles.chipText, on && styles.chipTextOn]}>
-                        {p.display_name}
-                        {p.id === meId ? ' (bạn)' : ''}
-                      </Text>
-                    </Pressable>
-                  );
-                })}
+                {people.map((p) => (
+                  <Chip
+                    key={p.id}
+                    label={p.id === meId ? `${p.display_name} (bạn)` : p.display_name}
+                    selected={picked.has(p.id)}
+                    onPress={() => toggle(p.id)}
+                  />
+                ))}
               </ScrollView>
               {picked.size < 2 && <Text style={styles.warn}>Chọn ít nhất 2 người.</Text>}
             </>
@@ -99,12 +90,8 @@ export function WheelCreateDialog({ mode, people, meId, onClose, onCreate }: Pro
           {!!error && <Text style={styles.error}>{error}</Text>}
 
           <View style={styles.actions}>
-            <Pressable style={styles.ghost} onPress={onClose} disabled={busy}>
-              <Text style={styles.ghostText}>Huỷ</Text>
-            </Pressable>
-            <Pressable style={[styles.primary, !canCreate && styles.dim]} onPress={create} disabled={!canCreate}>
-              {busy ? <ActivityIndicator color={colors.onAccent} /> : <Text style={styles.primaryText}>Tạo vòng quay</Text>}
-            </Pressable>
+            <Button label="Huỷ" variant="ghost" disabled={busy} onPress={onClose} />
+            <Button label="Tạo vòng quay" loading={busy} disabled={!canCreate} onPress={create} />
           </View>
         </View>
       </KeyboardAvoidingView>
@@ -138,30 +125,7 @@ const styles = StyleSheet.create({
   label: { color: colors.text, fontWeight: '700', fontSize: 14, marginTop: 4 },
   peopleScroll: { maxHeight: 180 },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
-  chip: {
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.border,
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    borderRadius: radius.pill,
-  },
-  chipOn: { backgroundColor: colors.accent, borderColor: colors.accent },
-  chipText: { color: colors.text, fontWeight: '600', fontSize: 14 },
-  chipTextOn: { color: colors.onAccent },
   warn: { color: colors.caramelText, fontSize: 13, fontWeight: '600' },
   error: { color: colors.danger, fontSize: 14, fontWeight: '600' },
   actions: { flexDirection: 'row', justifyContent: 'flex-end', gap: 10, marginTop: 6 },
-  ghost: { paddingHorizontal: 16, height: 44, justifyContent: 'center' },
-  ghostText: { color: colors.textMuted, fontWeight: '700' },
-  primary: {
-    paddingHorizontal: 20,
-    height: 44,
-    borderRadius: radius.pill,
-    backgroundColor: colors.accent,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  primaryText: { color: colors.onAccent, fontWeight: '800', fontSize: 15 },
-  dim: { opacity: 0.55 },
 });

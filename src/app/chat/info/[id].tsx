@@ -13,7 +13,10 @@ import { Avatar } from '@/components/Avatar';
 import { FriendSelectList } from '@/components/chat/FriendSelectList';
 import { GroupAvatar } from '@/components/GroupAvatar';
 import { ScreenHeader, SettingsRow, SettingsSection } from '@/components/SettingsUI';
+import { Button } from '@/components/ui/Button';
+import { EmptyState } from '@/components/ui/EmptyState';
 import { colors, radius, statusBarStyle } from '@/constants/theme';
+import { appAlert } from '@/lib/appAlert';
 import { useAuth, type Profile } from '@/lib/auth';
 import { confirmAction, showError } from '@/lib/confirm';
 import {
@@ -107,7 +110,7 @@ export default function GroupInfoScreen() {
     return (
       <View style={[styles.screen, { paddingTop: insets.top + 8 }]}>
         <ScreenHeader title="Nhóm" />
-        <Text style={styles.centerText}>Bạn không còn ở trong nhóm này.</Text>
+        <EmptyState icon="people-outline" title="Bạn không còn ở trong nhóm này" />
       </View>
     );
   }
@@ -373,6 +376,8 @@ export default function GroupInfoScreen() {
                 <Pressable
                   style={({ pressed }) => [styles.memberMain, pressed && !isMe && styles.pressed]}
                   disabled={isMe}
+                  accessibilityRole="button"
+                  accessibilityLabel={m.profile.display_name}
                   onPress={() => router.push({ pathname: '/user/[id]', params: { id: m.user_id } })}
                 >
                   <Avatar name={m.profile.display_name} seed={m.profile.username} uri={m.profile.avatar_url} size={40} />
@@ -424,21 +429,18 @@ export default function GroupInfoScreen() {
               placeholderTextColor={colors.textMuted}
             />
             <View style={styles.dialogActions}>
-              <Pressable style={styles.ghost} onPress={() => setRenaming(false)}>
-                <Text style={styles.ghostText}>Huỷ</Text>
-              </Pressable>
-              <Pressable
-                style={[styles.primary, (!newName.trim() || busy) && styles.dim]}
-                disabled={!newName.trim() || busy}
+              <Button label="Huỷ" variant="ghost" disabled={busy} onPress={() => setRenaming(false)} />
+              <Button
+                label="Lưu"
+                loading={busy}
+                disabled={!newName.trim()}
                 onPress={() =>
                   run(async () => {
                     await renameGroup(info.id, newName);
                     setRenaming(false);
                   })
                 }
-              >
-                <Text style={styles.primaryText}>Lưu</Text>
-              </Pressable>
+              />
             </View>
           </View>
         </View>
@@ -458,35 +460,40 @@ export default function GroupInfoScreen() {
             <Text style={styles.centerText} selectable>
               {inviteLink}
             </Text>
-            <View style={styles.dialogActions}>
-              <Pressable
-                style={styles.ghost}
-                onPress={async () => {
-                  if (inviteLink) await Clipboard.setStringAsync(inviteLink);
-                  showError('Đã sao chép', 'Dán link vào Zalo, Messenger… để mời người khác.');
-                }}
-              >
-                <Text style={styles.ghostText}>Sao chép</Text>
-              </Pressable>
-              {isAdmin && (
-                <Pressable
-                  style={styles.ghost}
-                  onPress={async () => {
-                    if (!(await confirmAction('Tạo mã mới?', 'Link và QR cũ sẽ không dùng được nữa.', 'Tạo mã mới'))) return;
-                    run(async () => {
-                      await resetGroupInvite(info.id);
-                    });
-                  }}
-                >
-                  <Text style={styles.ghostText}>Tạo mã mới</Text>
-                </Pressable>
-              )}
-              <Pressable
-                style={styles.primary}
+            <View style={styles.inviteActions}>
+              <Button
+                label="Chia sẻ"
+                icon="share-social-outline"
+                full
                 onPress={() => inviteLink && Share.share({ message: `Vào nhóm “${info.name}” trên Forket: ${inviteLink}` })}
-              >
-                <Text style={styles.primaryText}>Chia sẻ</Text>
-              </Pressable>
+              />
+              <View style={styles.inviteRow}>
+                <Button
+                  label="Sao chép"
+                  icon="copy-outline"
+                  variant="secondary"
+                  size="sm"
+                  onPress={async () => {
+                    if (inviteLink) await Clipboard.setStringAsync(inviteLink);
+                    appAlert('Đã sao chép');
+                  }}
+                />
+                {isAdmin && (
+                  <Button
+                    label="Tạo mã mới"
+                    icon="refresh-outline"
+                    variant="ghost"
+                    size="sm"
+                    loading={busy}
+                    onPress={async () => {
+                      if (!(await confirmAction('Tạo mã mới?', 'Link và QR cũ sẽ không dùng được nữa.', 'Tạo mã mới'))) return;
+                      run(async () => {
+                        await resetGroupInvite(info.id);
+                      });
+                    }}
+                  />
+                )}
+              </View>
             </View>
           </View>
         </View>
@@ -507,9 +514,13 @@ export default function GroupInfoScreen() {
                 hints={hints}
               />
             </ScrollView>
-            <Pressable
-              style={[styles.primary, styles.sheetBtn, (picked.length === 0 || busy) && styles.dim]}
-              disabled={picked.length === 0 || busy}
+            <Button
+              label={picked.length > 0 ? `Thêm ${picked.length} người` : 'Thêm'}
+              size="lg"
+              full
+              loading={busy}
+              disabled={picked.length === 0}
+              style={styles.sheetBtn}
               onPress={async () => {
                 setBusy(true);
                 try {
@@ -524,13 +535,7 @@ export default function GroupInfoScreen() {
                   setBusy(false);
                 }
               }}
-            >
-              {busy ? (
-                <ActivityIndicator color={colors.onAccent} />
-              ) : (
-                <Text style={styles.primaryText}>Thêm {picked.length > 0 ? `${picked.length} người` : ''}</Text>
-              )}
-            </Pressable>
+            />
           </View>
         </View>
       </Modal>
@@ -603,18 +608,8 @@ const styles = StyleSheet.create({
     fontSize: 16,
   },
   dialogActions: { flexDirection: 'row', justifyContent: 'flex-end', gap: 10 },
-  ghost: { paddingHorizontal: 16, height: 44, justifyContent: 'center' },
-  ghostText: { color: colors.textMuted, fontWeight: '700' },
-  primary: {
-    backgroundColor: colors.accent,
-    paddingHorizontal: 22,
-    height: 44,
-    borderRadius: radius.pill,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  primaryText: { color: colors.onAccent, fontWeight: '800', fontSize: 15 },
-  dim: { opacity: 0.5 },
+  inviteActions: { alignSelf: 'stretch', gap: 10, marginTop: 4 },
+  inviteRow: { flexDirection: 'row', justifyContent: 'center', gap: 10 },
   sheetBackdrop: { flex: 1, backgroundColor: colors.overlay },
   sheet: {
     backgroundColor: colors.bg,
@@ -629,8 +624,7 @@ const styles = StyleSheet.create({
   modeLabel: { color: colors.text, fontWeight: '700', fontSize: 15 },
   modeLabelOn: { color: colors.accentText },
   modeHint: { color: colors.textMuted, fontSize: 13, marginTop: 2 },
-  adminNote: { color: colors.textMuted, fontSize: 12, textAlign: 'center', marginTop: -14 },
   inviteSheet: { alignItems: 'center', gap: 14 },
   qrBox: { backgroundColor: colors.surface, padding: 16, borderRadius: radius.card },
-  sheetBtn: { height: 50, marginTop: 6 },
+  sheetBtn: { marginTop: 6 },
 });

@@ -1,24 +1,25 @@
 import { router, useLocalSearchParams } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import { useState } from 'react';
-import {
-  ActivityIndicator,
-  KeyboardAvoidingView,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  View,
-} from 'react-native';
+import { useState, type ComponentProps } from 'react';
+import { KeyboardAvoidingView, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Text, TextInput } from '@/components/AppText';
 import { IconButton } from '@/components/IconButton';
 import { BrandMark } from '@/components/BrandMark';
-import { colors, radius, statusBarStyle } from '@/constants/theme';
+import { Button } from '@/components/ui/Button';
+import { SecureInput } from '@/components/ui/SecureInput';
+import { SegmentedControl } from '@/components/ui/SegmentedControl';
+import { colors, statusBarStyle } from '@/constants/theme';
 import { signIn, signUp } from '@/lib/auth';
 import { appAlert } from '@/lib/appAlert';
 
 type Mode = 'signin' | 'signup';
+
+const MODES: { key: Mode; label: string }[] = [
+  { key: 'signin', label: 'Đăng nhập' },
+  { key: 'signup', label: 'Đăng ký' },
+];
 
 export default function SignInScreen() {
   const insets = useSafeAreaInsets();
@@ -81,22 +82,15 @@ export default function SignInScreen() {
         <Text style={styles.title}>Forket</Text>
         <Text style={styles.subtitle}>Review chân thật, từ bạn bè</Text>
 
-        <View style={styles.tabs}>
-          {(['signin', 'signup'] as const).map((m) => (
-            <Pressable
-              key={m}
-              style={[styles.tab, mode === m && styles.tabActive]}
-              onPress={() => {
-                setMode(m);
-                setError(null);
-              }}
-            >
-              <Text style={[styles.tabText, mode === m && styles.tabTextActive]}>
-                {m === 'signin' ? 'Đăng nhập' : 'Đăng ký'}
-              </Text>
-            </Pressable>
-          ))}
-        </View>
+        <SegmentedControl
+          options={MODES}
+          value={mode}
+          onChange={(m) => {
+            setMode(m);
+            setError(null);
+          }}
+          style={styles.tabs}
+        />
 
         <View style={styles.form}>
           <Field
@@ -112,7 +106,7 @@ export default function SignInScreen() {
             value={password}
             onChangeText={setPassword}
             placeholder="Ít nhất 6 ký tự"
-            secureTextEntry
+            secure
             autoComplete={isSignUp ? 'new-password' : 'current-password'}
           />
           {isSignUp && (
@@ -138,17 +132,14 @@ export default function SignInScreen() {
 
           {error && <Text style={styles.error}>{error}</Text>}
 
-          <Pressable
-            style={({ pressed }) => [styles.submit, (pressed || busy) && styles.dim]}
+          <Button
+            label={isSignUp ? 'Tạo tài khoản' : 'Đăng nhập'}
+            size="lg"
+            full
+            loading={busy}
             onPress={submit}
-            disabled={busy}
-          >
-            {busy ? (
-              <ActivityIndicator color={colors.onAccent} />
-            ) : (
-              <Text style={styles.submitText}>{isSignUp ? 'Tạo tài khoản' : 'Đăng nhập'}</Text>
-            )}
-          </Pressable>
+            style={styles.submit}
+          />
 
           {isSignUp ? (
             <Text style={styles.consent}>
@@ -180,12 +171,14 @@ export default function SignInScreen() {
 function Field({
   label,
   hint,
+  secure,
   ...input
-}: { label: string; hint?: string } & React.ComponentProps<typeof TextInput>) {
+}: { label: string; hint?: string; secure?: boolean } & ComponentProps<typeof TextInput>) {
+  const Input = secure ? SecureInput : TextInput;
   return (
     <View style={styles.field}>
       <Text style={styles.label}>{label}</Text>
-      <TextInput
+      <Input
         style={styles.input}
         placeholderTextColor={colors.textMuted}
         autoCapitalize="none"
@@ -203,20 +196,7 @@ const styles = StyleSheet.create({
   backRow: { alignSelf: 'stretch', height: 52, marginBottom: 8 },
   title: { color: colors.text, fontSize: 34, fontWeight: '900', marginTop: 8 },
   subtitle: { color: colors.textMuted, fontSize: 15, marginTop: 6, textAlign: 'center' },
-  tabs: {
-    flexDirection: 'row',
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: radius.pill,
-    padding: 4,
-    marginTop: 32,
-    alignSelf: 'stretch',
-  },
-  tab: { flex: 1, paddingVertical: 10, borderRadius: radius.pill, alignItems: 'center' },
-  tabActive: { backgroundColor: colors.accent },
-  tabText: { color: colors.textMuted, fontWeight: '700' },
-  tabTextActive: { color: colors.onAccent },
+  tabs: { marginTop: 32, alignSelf: 'stretch' },
   form: { alignSelf: 'stretch', marginTop: 24, gap: 14 },
   field: { gap: 6 },
   label: { color: colors.text, fontWeight: '700', fontSize: 14 },
@@ -232,16 +212,7 @@ const styles = StyleSheet.create({
   },
   hint: { color: colors.textMuted, fontSize: 12 },
   error: { color: colors.danger, fontSize: 14 },
-  submit: {
-    marginTop: 8,
-    backgroundColor: colors.accent,
-    height: 52,
-    borderRadius: radius.pill,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  submitText: { color: colors.onAccent, fontWeight: '800', fontSize: 16 },
-  dim: { opacity: 0.7 },
+  submit: { marginTop: 8 },
   consent: { color: colors.textMuted, fontSize: 13, lineHeight: 19, textAlign: 'center' },
   consentLink: { color: colors.accent, fontWeight: '700' },
   forgot: { alignSelf: 'center', paddingVertical: 4 },

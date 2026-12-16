@@ -12,9 +12,11 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { Text, TextInput } from '@/components/AppText';
+import { Text } from '@/components/AppText';
 import { Avatar } from '@/components/Avatar';
 import { Onboarding } from '@/components/Onboarding';
+import { Button } from '@/components/ui/Button';
+import { SecureInput } from '@/components/ui/SecureInput';
 import { colors, radius, statusBarStyle } from '@/constants/theme';
 import { signIn } from '@/lib/auth';
 import { forgetLastAccount, getLastAccount, type LastAccount } from '@/lib/lastAccount';
@@ -61,18 +63,19 @@ export default function WelcomeScreen() {
       <Onboarding
         footer={
           <View style={styles.footer}>
-            <Pressable
-              style={styles.primary}
+            <Button
+              label="Tạo tài khoản"
+              size="lg"
+              full
               onPress={() => router.push({ pathname: '/sign-in', params: { mode: 'signup' } })}
-            >
-              <Text style={styles.primaryText}>Tạo tài khoản</Text>
-            </Pressable>
-            <Pressable
-              style={styles.secondary}
+            />
+            <Button
+              label="Tôi đã có tài khoản"
+              variant="secondary"
+              size="lg"
+              full
               onPress={() => router.push({ pathname: '/sign-in', params: { mode: 'signin' } })}
-            >
-              <Text style={styles.secondaryText}>Tôi đã có tài khoản</Text>
-            </Pressable>
+            />
           </View>
         }
       />
@@ -131,13 +134,11 @@ function WelcomeBack({ account, onForget }: { account: LastAccount; onForget: ()
           </Text>
         </View>
 
-        <TextInput
+        <SecureInput
           style={styles.input}
           value={password}
           onChangeText={setPassword}
           placeholder="Mật khẩu"
-          placeholderTextColor={colors.textMuted}
-          secureTextEntry
           autoComplete="current-password"
           returnKeyType="go"
           onSubmitEditing={submit}
@@ -145,9 +146,7 @@ function WelcomeBack({ account, onForget }: { account: LastAccount; onForget: ()
         />
         {error && <Text style={styles.error}>{error}</Text>}
 
-        <Pressable style={[styles.primary, styles.full, (busy || password.length < 6) && styles.dim]} onPress={submit} disabled={busy}>
-          {busy ? <ActivityIndicator color={colors.onAccent} /> : <Text style={styles.primaryText}>Đăng nhập</Text>}
-        </Pressable>
+        <Button label="Đăng nhập" size="lg" full loading={busy} disabled={password.length < 6} onPress={submit} />
 
         <View style={styles.links}>
           <Pressable onPress={() => router.push({ pathname: '/sign-in', params: { mode: 'signin' } })} hitSlop={8}>
@@ -181,24 +180,6 @@ const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.bg },
   centered: { alignItems: 'center', justifyContent: 'center' },
   footer: { gap: 10 },
-  primary: {
-    backgroundColor: colors.accent,
-    height: 54,
-    borderRadius: radius.pill,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  primaryText: { color: colors.onAccent, fontWeight: '800', fontSize: 16 },
-  secondary: {
-    height: 54,
-    borderRadius: radius.pill,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.border,
-  },
-  secondaryText: { color: colors.text, fontWeight: '800', fontSize: 16 },
   backContent: { paddingHorizontal: 24, alignItems: 'center', gap: 12 },
   brand: { flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 20 },
   brandText: { color: colors.text, fontSize: 20, fontWeight: '900' },
@@ -226,11 +207,8 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     height: 50,
     fontSize: 16,
-    marginTop: 4,
   },
   error: { color: colors.danger, fontSize: 14, alignSelf: 'stretch' },
-  full: { alignSelf: 'stretch' },
-  dim: { opacity: 0.6 },
   links: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 8 },
   link: { color: colors.accent, fontWeight: '700', fontSize: 14 },
   linkDot: { color: colors.textMuted },

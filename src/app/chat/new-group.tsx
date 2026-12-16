@@ -1,13 +1,15 @@
 import { router } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useState } from 'react';
-import { ActivityIndicator, KeyboardAvoidingView, Pressable, ScrollView, StyleSheet } from 'react-native';
+import { ActivityIndicator, KeyboardAvoidingView, ScrollView, StyleSheet } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Text, TextInput } from '@/components/AppText';
 import { FriendSelectList } from '@/components/chat/FriendSelectList';
 import { ScreenHeader } from '@/components/SettingsUI';
-import { colors, radius, statusBarStyle } from '@/constants/theme';
+import { Button } from '@/components/ui/Button';
+import { EmptyState } from '@/components/ui/EmptyState';
+import { colors, statusBarStyle, type } from '@/constants/theme';
 import type { Profile } from '@/lib/auth';
 import { createGroup } from '@/services/chatService';
 import { fetchFriends } from '@/services/friendService';
@@ -53,15 +55,7 @@ export default function NewGroupScreen() {
       <StatusBar style={statusBarStyle} />
       <ScreenHeader
         title="Nhóm mới"
-        right={
-          <Pressable style={[styles.createBtn, !ready && styles.idle]} onPress={create} disabled={!ready || creating}>
-            {creating ? (
-              <ActivityIndicator size="small" color={colors.onAccent} />
-            ) : (
-              <Text style={[styles.createText, !ready && styles.idleText]}>Tạo</Text>
-            )}
-          </Pressable>
-        }
+        right={<Button label="Tạo" size="sm" loading={creating} disabled={!ready} onPress={create} />}
       />
       <ScrollView
         contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 24 }]}
@@ -71,21 +65,23 @@ export default function NewGroupScreen() {
           style={styles.input}
           value={name}
           onChangeText={setName}
-          placeholder="Tên nhóm (vd: Hội ăn đêm)"
+          placeholder="Tên nhóm"
           placeholderTextColor={colors.textMuted}
           maxLength={60}
           autoFocus
         />
-        <Text style={styles.section}>Thêm bạn bè {selected.length > 0 ? `(${selected.length})` : ''}</Text>
+        <Text style={styles.section}>Thêm bạn bè{selected.length > 0 ? ` · ${selected.length}` : ''}</Text>
         {loading ? (
           <ActivityIndicator color={colors.accent} />
-        ) : (
-          <FriendSelectList
-            friends={friends}
-            selected={selected}
-            onToggle={toggle}
-            emptyText="Chưa có bạn bè"
+        ) : friends.length === 0 ? (
+          <EmptyState
+            compact
+            icon="people-outline"
+            title="Chưa có bạn bè"
+            action={{ label: 'Tìm bạn bè', icon: 'person-add-outline', onPress: () => router.push('/friends') }}
           />
+        ) : (
+          <FriendSelectList friends={friends} selected={selected} onToggle={toggle} emptyText="Chưa có bạn bè" />
         )}
       </ScrollView>
     </KeyboardAvoidingView>
@@ -105,17 +101,5 @@ const styles = StyleSheet.create({
     height: 50,
     fontSize: 16,
   },
-  section: { color: colors.textMuted, fontWeight: '700', fontSize: 13, textTransform: 'uppercase', marginTop: 8 },
-  createBtn: {
-    minWidth: 64,
-    height: 40,
-    paddingHorizontal: 16,
-    borderRadius: radius.pill,
-    backgroundColor: colors.accent,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  idle: { backgroundColor: colors.surfaceHigh },
-  createText: { color: colors.onAccent, fontWeight: '800' },
-  idleText: { color: colors.textMuted },
+  section: { ...type.overline, color: colors.textMuted, marginTop: 8 },
 });

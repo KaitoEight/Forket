@@ -3,7 +3,7 @@ import { useMemo } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 
 import { Text } from '@/components/AppText';
-import { colors, radius } from '@/constants/theme';
+import { colors, radius, type } from '@/constants/theme';
 import { formatMoney } from '@/lib/money';
 import type { BillItem } from '@/services/chatService';
 
@@ -193,7 +193,7 @@ const styles = StyleSheet.create({
     backgroundColor: colors.surfaceHigh,
   },
   checkSpacer: { width: 32 },
-  th: { color: colors.textMuted, fontSize: 12, fontWeight: '800', textTransform: 'uppercase' },
+  th: { ...type.overline, color: colors.textMuted },
   colPerson: { flex: 1 },
   colAmount: { minWidth: 92, textAlign: 'right' },
   row: { flexDirection: 'row', alignItems: 'center', paddingLeft: 12 },
@@ -231,7 +231,7 @@ const styles = StyleSheet.create({
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: colors.border,
   },
-  perTitle: { color: colors.textMuted, fontSize: 12, fontWeight: '800', textTransform: 'uppercase' },
+  perTitle: { ...type.overline, color: colors.textMuted },
   perRow: { flexDirection: 'row', justifyContent: 'space-between', gap: 8 },
   perName: { flex: 1, color: colors.text, fontSize: 13 },
   perAmount: { color: colors.brown, fontWeight: '800', fontSize: 13 },

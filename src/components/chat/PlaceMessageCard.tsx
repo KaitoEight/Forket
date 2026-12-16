@@ -7,6 +7,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Text } from '@/components/AppText';
 import { Avatar } from '@/components/Avatar';
+import { Button } from '@/components/ui/Button';
 import { tagLabel } from '@/constants/placeTags';
 import { colors, radius } from '@/constants/theme';
 import { appAlert } from '@/lib/appAlert';
@@ -177,6 +178,8 @@ function VoteButton({
         pressed && styles.pressed,
       ]}
       onPress={onPress}
+      accessibilityRole="button"
+      accessibilityLabel={count > 0 ? `${label}, ${count} người` : label}
       accessibilityState={{ selected: active }}
     >
       <Text style={[styles.voteText, active && styles.voteTextActive]}>
@@ -299,9 +302,7 @@ function VotersSheet({
               </View>
             ))}
           </ScrollView>
-          <Pressable style={styles.sheetClose} onPress={onClose}>
-            <Text style={styles.sheetCloseText}>Đóng</Text>
-          </Pressable>
+          <Button label="Đóng" variant="secondary" full onPress={onClose} />
         </View>
       </View>
     </Modal>
@@ -356,7 +357,7 @@ const styles = StyleSheet.create({
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: colors.border,
   },
-  link: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', paddingVertical: 11 },
+  link: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', height: 44 },
   linkDivider: { width: StyleSheet.hairlineWidth, backgroundColor: colors.border },
   vote: {
     borderTopWidth: StyleSheet.hairlineWidth,
@@ -416,14 +417,4 @@ const styles = StyleSheet.create({
   sheetRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   sheetGhost: { width: 36, height: 36, borderRadius: 18, backgroundColor: colors.surfaceHigh },
   sheetName: { flex: 1, color: colors.text, fontWeight: '700', fontSize: 15 },
-  sheetClose: {
-    height: 48,
-    borderRadius: radius.pill,
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.border,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  sheetCloseText: { color: colors.text, fontWeight: '800', fontSize: 15 },
 });

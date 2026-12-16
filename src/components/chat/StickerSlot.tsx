@@ -15,7 +15,7 @@ export function StickerSlot({ onOpen }: { onOpen?: () => void }) {
     <Pressable
       accessibilityLabel="Sticker"
       hitSlop={6}
-      onPress={onOpen ?? (() => appAlert('Sticker', 'Sticker cắt từ ảnh của bạn sẽ có trong bản cập nhật sau. Hiện bạn dùng bàn phím emoji của máy nhé.'))}
+      onPress={onOpen ?? (() => appAlert('Sticker sắp có'))}
     >
       <MaterialCommunityIcons name="sticker-emoji" size={24} color={colors.textMuted} />
     </Pressable>

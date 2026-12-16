@@ -11,6 +11,7 @@ import {
   Keyboard,
   KeyboardAvoidingView,
   Pressable,
+  RefreshControl,
   StyleSheet,
   useWindowDimensions,
   View,
@@ -25,7 +26,8 @@ import { NotificationBell } from '@/components/NotificationBell';
 import { PlaceRatingChip } from '@/components/PlaceRatingChip';
 import { PostInfo } from '@/components/PostInfo';
 import { PostVideo } from '@/components/PostVideo';
-import { EmptyArt } from '@/components/EmptyArt';
+import { ReactionsSheet } from '@/components/ReactionsSheet';
+import { EmptyState } from '@/components/ui/EmptyState';
 import { colors, radius, statusBarStyle } from '@/constants/theme';
 import { useKeyboardVisible } from '@/hooks/useKeyboardVisible';
 import { useAuth } from '@/lib/auth';
@@ -76,6 +78,9 @@ export default function HistoryScreen() {
   const [bursts, setBursts] = useState<Burst[]>([]);
   const [toast, setToast] = useState<string | null>(null);
   const [sharePost, setSharePost] = useState<ShareCardPost | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+  // Ảnh đang mở bảng "ai đã thả cảm xúc" (đọc lại từ `posts` để cập nhật realtime)
+  const [activityId, setActivityId] = useState<string | null>(null);
 
   const listRef = useRef<FlatList<Post>>(null);
   const pageIndex = useRef(0);
@@ -184,6 +189,20 @@ export default function HistoryScreen() {
     }
   };
 
+  // Kéo xuống để tải lại (giữ nguyên danh sách đang xem)
+  const refresh = async () => {
+    setRefreshing(true);
+    try {
+      const data = await fetchPosts();
+      setPosts((prev) => mergePosts(prev, data));
+      setError(null);
+    } catch (e: any) {
+      setError(e?.message ?? String(e));
+    } finally {
+      setRefreshing(false);
+    }
+  };
+
   const react = async (post: Post, emoji: string) => {
     if (!meId) return;
     const already = post.reactions.some((r) => r.user_id === meId && r.emoji === emoji);
@@ -286,35 +305,25 @@ export default function HistoryScreen() {
 
   const showActivity = (post: Post) => {
     if (post.reactions.length === 0) return;
-    const lines = post.reactions.map((r) => `${r.emoji}  ${r.user?.display_name ?? 'Bạn bè'}`);
-    appAlert('Hoạt động', lines.join('\n'));
+    setActivityId(post.id);
   };
+  const activityPost = activityId ? (posts.find((p) => p.id === activityId) ?? null) : null;
 
   const renderBody = () => {
     if (loading) return <ActivityIndicator color={colors.text} style={styles.flex} />;
     if (error || posts.length === 0) {
+      const action = error
+        ? { label: 'Thử lại', icon: 'refresh' as const, onPress: retry }
+        : hasFriends === false
+          ? { label: 'Thêm bạn', icon: 'person-add' as const, onPress: () => router.push('/qr') }
+          : { label: 'Check-in món đầu tiên', icon: 'camera' as const, onPress: () => router.push('/camera') };
       return (
-        <View style={styles.empty}>
-          <EmptyArt icon={error ? 'cloud-offline-outline' : 'camera-outline'} tone={error ? 'danger' : 'leaf'} />
-          <Text style={styles.emptyText}>
-            {error
-              ? `Không tải được: ${error}`
-              : 'Chưa có ảnh nào'}
-          </Text>
-          {error ? (
-            <Pressable style={styles.retryBtn} onPress={retry}>
-              <Text style={styles.retryText}>Thử lại</Text>
-            </Pressable>
-          ) : hasFriends === false ? (
-            <Pressable style={styles.retryBtn} onPress={() => router.push('/qr')}>
-              <Text style={styles.retryText}>Thêm bạn</Text>
-            </Pressable>
-          ) : (
-            <Pressable style={styles.retryBtn} onPress={() => router.push('/camera')}>
-              <Text style={styles.retryText}>Check-in món đầu tiên</Text>
-            </Pressable>
-          )}
-        </View>
+        <EmptyState
+          icon={error ? 'cloud-offline-outline' : 'camera-outline'}
+          tone={error ? 'danger' : 'leaf'}
+          title={error ? `Không tải được: ${error}` : 'Chưa có ảnh nào'}
+          action={action}
+        />
       );
     }
     if (pageHeight === 0) return null;
@@ -326,6 +335,7 @@ export default function HistoryScreen() {
         keyExtractor={(p) => p.id}
         pagingEnabled
         keyboardShouldPersistTaps="handled"
+        refreshControl={<RefreshControl refreshing={refreshing} tintColor={colors.accent} onRefresh={refresh} />}
         // Có ảnh mới chèn lên đầu: giữ nguyên ảnh đang xem (trừ khi đang ở ảnh đầu tiên)
         maintainVisibleContentPosition={{
           minIndexForVisible: 0,
@@ -430,6 +440,7 @@ export default function HistoryScreen() {
       </KeyboardAvoidingView>
 
       <ShareCardSheet post={sharePost} onClose={() => setSharePost(null)} />
+      <ReactionsSheet reactions={activityPost?.reactions ?? null} meId={meId} onClose={() => setActivityId(null)} />
     </View>
   );
 }
@@ -752,15 +763,6 @@ const styles = StyleSheet.create({
     borderRadius: radius.pill,
   },
   reactionChipText: { color: colors.onPhoto, fontWeight: '800', fontSize: 14 },
-  empty: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12, padding: 32 },
-  emptyText: { color: colors.textMuted, fontSize: 15, textAlign: 'center' },
-  retryBtn: {
-    backgroundColor: colors.accent,
-    paddingHorizontal: 24,
-    paddingVertical: 12,
-    borderRadius: radius.pill,
-  },
-  retryText: { color: colors.onAccent, fontWeight: '800' },
   newPill: {
     position: 'absolute',
     top: 8,

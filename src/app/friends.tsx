@@ -8,6 +8,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Text, TextInput } from '@/components/AppText';
 import { Avatar } from '@/components/Avatar';
 import { IconButton } from '@/components/IconButton';
+import { Button } from '@/components/ui/Button';
 import { colors, radius, statusBarStyle } from '@/constants/theme';
 import { useAuth, type Profile } from '@/lib/auth';
 import {
@@ -388,20 +389,15 @@ function ActionButton({
   busy?: boolean;
   onPress: () => void;
 }) {
-  const fg = primary ? colors.onAccent : colors.text;
   return (
-    <Pressable
-      style={({ pressed }) => [
-        styles.actionBtn,
-        primary && styles.actionBtnPrimary,
-        (pressed || busy) && styles.dim,
-      ]}
+    <Button
+      label={label}
+      icon={icon}
+      size="sm"
+      variant={primary ? 'primary' : 'secondary'}
+      loading={busy}
       onPress={onPress}
-      disabled={busy}
-    >
-      {busy ? <ActivityIndicator size="small" color={fg} /> : <Ionicons name={icon} size={16} color={fg} />}
-      <Text style={[styles.actionText, { color: fg }]}>{label}</Text>
-    </Pressable>
+    />
   );
 }
 
@@ -466,16 +462,4 @@ const styles = StyleSheet.create({
   rowName: { color: colors.text, fontWeight: '700', fontSize: 15 },
   rowUser: { color: colors.textMuted, fontSize: 13, marginTop: 1 },
   actions: { flexDirection: 'row', alignItems: 'center', gap: 12 },
-  actionBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    backgroundColor: colors.surfaceHigh,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: radius.pill,
-  },
-  actionBtnPrimary: { backgroundColor: colors.accent },
-  actionText: { fontWeight: '700', fontSize: 13 },
-  dim: { opacity: 0.6 },
 });

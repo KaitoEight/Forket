@@ -9,6 +9,8 @@ import { Text } from '@/components/AppText';
 import { Avatar } from '@/components/Avatar';
 import { IconButton } from '@/components/IconButton';
 import { ScreenHeader } from '@/components/SettingsUI';
+import { Button } from '@/components/ui/Button';
+import { EmptyState } from '@/components/ui/EmptyState';
 import { colors, radius, statusBarStyle } from '@/constants/theme';
 import { useAuth } from '@/lib/auth';
 import { appAlert } from '@/lib/appAlert';
@@ -185,21 +187,13 @@ export default function NotificationsScreen() {
       />
 
       {webPerm === 'default' && (
-        <Pressable
-          onPress={enableWebPush}
-          accessibilityRole="button"
-          style={({ pressed }) => [styles.enablePush, pressed && styles.dim]}>
-          <Ionicons name="notifications" size={18} color={colors.onAccent} />
-          <Text style={styles.enablePushText}>Bật thông báo</Text>
-        </Pressable>
+        <Button label="Bật thông báo" icon="notifications" onPress={enableWebPush} style={styles.enablePush} />
       )}
 
       {loading ? (
         <ActivityIndicator color={colors.accent} style={styles.loader} />
       ) : error ? (
-        <View style={styles.empty}>
-          <Text style={styles.emptyText}>{error}</Text>
-        </View>
+        <EmptyState icon="cloud-offline-outline" tone="danger" title={error} />
       ) : (
         <FlatList
           data={items}
@@ -271,19 +265,7 @@ const styles = StyleSheet.create({
   },
   declineText: { color: colors.text, fontWeight: '700', fontSize: 14 },
   dim: { opacity: 0.5 },
-  enablePush: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-    alignSelf: 'center',
-    height: 44,
-    paddingHorizontal: 20,
-    marginBottom: 12,
-    borderRadius: radius.pill,
-    backgroundColor: colors.accent,
-  },
-  enablePushText: { color: colors.onAccent, fontWeight: '800', fontSize: 15 },
+  enablePush: { alignSelf: 'center', marginBottom: 12 },
   empty: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 10, padding: 32 },
   emptyTitle: { color: colors.text, fontSize: 17, fontWeight: '800' },
   emptyText: { color: colors.textMuted, fontSize: 14, textAlign: 'center', lineHeight: 20 },

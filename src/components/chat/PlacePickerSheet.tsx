@@ -14,7 +14,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Text, TextInput } from '@/components/AppText';
 import { InviteTimePicker } from '@/components/chat/InviteTimePicker';
-import { colors, radius } from '@/constants/theme';
+import { Button } from '@/components/ui/Button';
+import { colors, radius, type } from '@/constants/theme';
 import { searchPlaces } from '@/services/placeService';
 import { fetchMyPosts, groupVisits } from '@/services/profileService';
 
@@ -101,12 +102,16 @@ export function PlacePickerSheet({ visible, onClose, onSend }: Props) {
                 {recent === null && !query.trim() ? (
                   <ActivityIndicator color={colors.accent} style={styles.loader} />
                 ) : list.length === 0 ? (
-                  <Text style={styles.empty}>
-                    {query.trim() ? 'Không tìm thấy quán nào.' : 'Chưa check-in quán nào'}
-                  </Text>
+                  <Text style={styles.empty}>{query.trim() ? 'Không tìm thấy quán nào' : 'Chưa check-in quán nào'}</Text>
                 ) : (
                   list.map((p) => (
-                    <Pressable key={p.id} style={({ pressed }) => [styles.row, pressed && styles.pressed]} onPress={() => setPicked(p)}>
+                    <Pressable
+                      key={p.id}
+                      style={({ pressed }) => [styles.row, pressed && styles.pressed]}
+                      onPress={() => setPicked(p)}
+                      accessibilityRole="button"
+                      accessibilityLabel={p.name}
+                    >
                       <View style={styles.thumb}>
                         {p.cover ? (
                           <Image source={{ uri: p.cover }} style={StyleSheet.absoluteFill} contentFit="cover" />
@@ -179,14 +184,14 @@ export function ModeStep({
           active={mode === 'place'}
           icon="location"
           title="Chia sẻ quán"
-          sub="Gửi card quán để bạn bè xem"
+          sub="Chỉ gửi card quán"
           onPress={() => setMode('place')}
         />
         <ModeOption
           active={mode === 'invite'}
           icon="restaurant"
           title="Rủ đi"
-          sub="Kèm vote Đi / Thôi cho mọi người"
+          sub="Có vote Đi / Thôi"
           onPress={() => setMode('invite')}
         />
       </View>
@@ -195,25 +200,19 @@ export function ModeStep({
         style={styles.note}
         value={note}
         onChangeText={setNote}
-        placeholder={mode === 'invite' ? 'vd: Nhớ mang ví nha!' : 'Lời nhắn (tuỳ chọn)'}
+        placeholder="Lời nhắn (tuỳ chọn)"
         placeholderTextColor={colors.textMuted}
         maxLength={200}
       />
 
       {mode === 'invite' && (
         <>
-          <Text style={styles.timeLabel}>Giờ hẹn (tuỳ chọn)</Text>
+          <Text style={styles.timeLabel}>Giờ hẹn</Text>
           <InviteTimePicker value={inviteAt} onChange={setInviteAt} />
         </>
       )}
 
-      <Pressable style={[styles.send, sending && styles.dim]} onPress={send} disabled={sending}>
-        {sending ? (
-          <ActivityIndicator color={colors.onAccent} />
-        ) : (
-          <Text style={styles.sendText}>{mode === 'invite' ? 'Gửi lời rủ' : 'Gửi quán'}</Text>
-        )}
-      </Pressable>
+      <Button label={mode === 'invite' ? 'Gửi lời rủ' : 'Gửi quán'} size="lg" full loading={sending} onPress={send} />
     </View>
   );
 }
@@ -232,7 +231,13 @@ function ModeOption({
   onPress: () => void;
 }) {
   return (
-    <Pressable style={[styles.mode, active && styles.modeActive]} onPress={onPress} accessibilityState={{ selected: active }}>
+    <Pressable
+      style={[styles.mode, active && styles.modeActive]}
+      onPress={onPress}
+      accessibilityRole="radio"
+      accessibilityLabel={title}
+      accessibilityState={{ selected: active, checked: active }}
+    >
       <Ionicons name={icon} size={20} color={active ? colors.onAccent : colors.accent} />
       <Text style={[styles.modeTitle, active && styles.modeTitleActive]}>{title}</Text>
       <Text style={[styles.modeSub, active && styles.modeSubActive]}>{sub}</Text>
@@ -267,7 +272,7 @@ const styles = StyleSheet.create({
   },
   searchInput: { flex: 1, color: colors.text, fontSize: 15 },
   list: { paddingBottom: 8 },
-  section: { color: colors.textMuted, fontSize: 12, fontWeight: '700', textTransform: 'uppercase', marginVertical: 6 },
+  section: { ...type.overline, color: colors.textMuted, marginVertical: 6 },
   loader: { marginVertical: 16 },
   empty: { color: colors.textMuted, fontSize: 14, textAlign: 'center', paddingVertical: 20 },
   row: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 8, borderRadius: 12 },
@@ -286,7 +291,7 @@ const styles = StyleSheet.create({
   modeWrap: { gap: 12 },
   modeHeader: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   modes: { flexDirection: 'row', gap: 10 },
-  timeLabel: { color: colors.textMuted, fontSize: 12, fontWeight: '700' },
+  timeLabel: { ...type.overline, color: colors.textMuted },
   mode: {
     flex: 1,
     gap: 4,
@@ -311,13 +316,4 @@ const styles = StyleSheet.create({
     height: 46,
     fontSize: 15,
   },
-  send: {
-    backgroundColor: colors.accent,
-    height: 50,
-    borderRadius: radius.pill,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  sendText: { color: colors.onAccent, fontWeight: '800', fontSize: 16 },
-  dim: { opacity: 0.6 },
 });
