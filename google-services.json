@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "669598328682",
+    "project_id": "forket-69",
+    "storage_bucket": "forket-69.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:669598328682:android:dadb610125aececb8c2713",
+        "android_client_info": {
+          "package_name": "com.flycody.forket"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAgm14Lrf01cEI5yzhMPnRt4axeDixF7fI"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

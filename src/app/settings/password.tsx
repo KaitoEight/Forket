@@ -1,23 +1,32 @@
 import { StatusBar } from 'expo-status-bar';
-import { useState } from 'react';
-import { ActivityIndicator, KeyboardAvoidingView, Pressable, StyleSheet, View } from 'react-native';
+import { useRef, useState } from 'react';
+import { KeyboardAvoidingView, StyleSheet, View, type TextInputInstance } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { Text, TextInput } from '@/components/AppText';
+import { Text } from '@/components/AppText';
 import { ScreenHeader } from '@/components/SettingsUI';
-import { colors, radius, statusBarStyle } from '@/constants/theme';
+import { Button } from '@/components/ui/Button';
+import { SecureInput } from '@/components/ui/SecureInput';
+import { colors, statusBarStyle } from '@/constants/theme';
+import { verifyPassword } from '@/lib/auth';
 import { changePassword } from '@/services/profileService';
 import { appAlert } from '@/lib/appAlert';
 import { goBack } from '@/lib/navigation';
 
 export default function PasswordScreen() {
   const insets = useSafeAreaInsets();
+  const [current, setCurrent] = useState('');
   const [password, setPassword] = useState('');
   const [confirm, setConfirm] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const newRef = useRef<TextInputInstance>(null);
+  const confirmRef = useRef<TextInputInstance>(null);
+
+  const ready = current.length >= 6 && password.length >= 6 && confirm.length > 0;
 
   const submit = async () => {
+    if (busy || !ready) return;
     setError(null);
     if (password !== confirm) {
       setError('Hai mật khẩu chưa khớp.');
@@ -25,8 +34,10 @@ export default function PasswordScreen() {
     }
     setBusy(true);
     try {
+      // Xác nhận mật khẩu hiện tại (cũng làm mới phiên đăng nhập nếu server yêu cầu đăng nhập gần đây)
+      await verifyPassword(current);
       await changePassword(password);
-      appAlert('Đã đổi mật khẩu', 'Lần sau đăng nhập dùng mật khẩu mới nhé.');
+      appAlert('Đã đổi mật khẩu');
       goBack();
     } catch (e: any) {
       setError(e?.message ?? String(e));
@@ -36,41 +47,52 @@ export default function PasswordScreen() {
   };
 
   return (
-    <KeyboardAvoidingView
-      style={[styles.screen, { paddingTop: insets.top + 8 }]}
-      behavior="padding"
-    >
+    <KeyboardAvoidingView style={[styles.screen, { paddingTop: insets.top + 8 }]} behavior="padding">
       <StatusBar style={statusBarStyle} />
       <ScreenHeader title="Đổi mật khẩu" />
       <View style={styles.content}>
-        <TextInput
+        <SecureInput
+          style={styles.input}
+          value={current}
+          onChangeText={setCurrent}
+          placeholder="Mật khẩu hiện tại"
+          autoComplete="current-password"
+          returnKeyType="next"
+          onSubmitEditing={() => newRef.current?.focus()}
+          submitBehavior="submit"
+          autoFocus
+        />
+        <SecureInput
+          ref={newRef}
           style={styles.input}
           value={password}
           onChangeText={setPassword}
           placeholder="Mật khẩu mới (ít nhất 6 ký tự)"
-          placeholderTextColor={colors.textMuted}
-          secureTextEntry
           autoComplete="new-password"
-          autoFocus
+          returnKeyType="next"
+          onSubmitEditing={() => confirmRef.current?.focus()}
+          submitBehavior="submit"
         />
-        <TextInput
+        <SecureInput
+          ref={confirmRef}
           style={styles.input}
           value={confirm}
           onChangeText={setConfirm}
           placeholder="Nhập lại mật khẩu mới"
-          placeholderTextColor={colors.textMuted}
-          secureTextEntry
           autoComplete="new-password"
+          returnKeyType="done"
           onSubmitEditing={submit}
         />
         {error && <Text style={styles.error}>{error}</Text>}
-        <Pressable
-          style={[styles.submit, (busy || password.length < 6) && styles.dim]}
+        <Button
+          label="Đổi mật khẩu"
+          size="lg"
+          full
+          loading={busy}
+          disabled={!ready}
           onPress={submit}
-          disabled={busy || password.length < 6}
-        >
-          {busy ? <ActivityIndicator color={colors.onAccent} /> : <Text style={styles.submitText}>Đổi mật khẩu</Text>}
-        </Pressable>
+          style={styles.submit}
+        />
       </View>
     </KeyboardAvoidingView>
   );
@@ -90,14 +112,5 @@ const styles = StyleSheet.create({
     fontSize: 16,
   },
   error: { color: colors.danger, fontSize: 14 },
-  submit: {
-    marginTop: 4,
-    backgroundColor: colors.accent,
-    height: 52,
-    borderRadius: radius.pill,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  submitText: { color: colors.onAccent, fontWeight: '800', fontSize: 16 },
-  dim: { opacity: 0.6 },
+  submit: { marginTop: 4 },
 });

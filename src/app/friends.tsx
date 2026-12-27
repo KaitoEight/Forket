@@ -1,33 +1,56 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { router } from 'expo-router';
+import { Image } from 'expo-image';
+import { router, useFocusEffect } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Text, TextInput } from '@/components/AppText';
 import { Avatar } from '@/components/Avatar';
 import { IconButton } from '@/components/IconButton';
+import { FriendSuggestions } from '@/components/social/FriendSuggestions';
+import { nudgedIds, sendNudge } from '@/components/social/nudge';
 import { Button } from '@/components/ui/Button';
-import { colors, radius, statusBarStyle } from '@/constants/theme';
+import { EmptyState } from '@/components/ui/EmptyState';
+import { colors, radius, statusBarStyle, type } from '@/constants/theme';
+import { refreshUnreadNotifications } from '@/hooks/useUnreadNotifications';
 import { useAuth, type Profile } from '@/lib/auth';
 import {
   acceptFriendRequest,
   blockUser,
+  fetchFriendsActivity,
   fetchFriendships,
   findUserByCode,
+  friendRequestErrorTitle,
+  nudgeAvailable,
+  probeNudge,
   removeFriendship,
   searchUsers,
   sendFriendRequest,
   subscribeToFriendships,
+  type FriendActivity,
   type FriendEntry,
   type Relation,
 } from '@/services/friendService';
+import { friendlyError } from '@/services/placeService';
+import { timeAgo } from '@/services/postService';
 import { appAlert } from '@/lib/appAlert';
 import { handlePremiumError, openPremium, usePremium } from '@/lib/premium';
 import { PREMIUM_UPSELL } from '@/constants/app';
 import { parseFriendCode } from '@/services/profileService';
 import { goBack } from '@/lib/navigation';
+
+/** Bạn bè xếp theo lần đăng gần nhất (mới nhất trước); chưa có dữ liệu thì giữ thứ tự cũ */
+function sortByActivity(list: FriendEntry[], activity: Map<string, FriendActivity> | null) {
+  if (!activity) return list;
+  const at = (e: FriendEntry) => {
+    const t = activity.get(e.user.id)?.lastPostAt;
+    return t ? Date.parse(t) || 0 : 0;
+  };
+  // sort ổn định: cùng mốc (VD chưa đăng gì) thì giữ thứ tự cũ
+  return [...list].sort((a, b) => at(b) - at(a));
+}
 
 export default function FriendsScreen() {
   const insets = useSafeAreaInsets();
@@ -42,6 +65,17 @@ export default function FriendsScreen() {
   const [results, setResults] = useState<Profile[]>([]);
   const [searching, setSearching] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
+  // Lần đăng gần nhất của từng bạn (null = server chưa hỗ trợ → giữ thứ tự cũ)
+  const [activity, setActivity] = useState<Map<string, FriendActivity> | null>(null);
+  const [nudged, setNudged] = useState<string[]>([]);
+  // Server có "Nhắc đăng món" chưa (hỏi 1 lần, nhớ kết quả) → chưa chắc thì ẩn mục này trong menu
+  const [nudgeOn, setNudgeOn] = useState(() => nudgeAvailable() === true);
+  const [suggestKey, setSuggestKey] = useState(0);
+
+  const loadActivity = useCallback(async () => {
+    const list = await fetchFriendsActivity().catch(() => null);
+    setActivity(list ? new Map(list.map((a) => [a.friendId, a])) : null);
+  }, []);
 
   const reload = async () => {
     try {
@@ -51,32 +85,42 @@ export default function FriendsScreen() {
     }
   };
 
-  useEffect(() => {
-    if (!userId) return;
-    let cancelled = false;
-    fetchFriendships()
-      .then((data) => !cancelled && setEntries(data))
-      .catch((e) => console.warn('Không tải được danh sách bạn bè:', e?.message ?? e))
-      .finally(() => !cancelled && setLoading(false));
-
-    // Có lời mời mới / được chấp nhận → cập nhật ngay
-    const unsubscribe = subscribeToFriendships(userId, () => {
+  // Mỗi lần mở / quay lại màn → tải lại (huỷ kết bạn / chặn ở trang hồ sơ, người kia từ chối… không có realtime)
+  useFocusEffect(
+    useCallback(() => {
+      if (!userId) return;
+      let cancelled = false;
       fetchFriendships()
         .then((data) => !cancelled && setEntries(data))
-        .catch(() => {});
-    });
-    return () => {
-      cancelled = true;
-      unsubscribe();
-    };
-  }, [userId]);
+        .catch((e) => console.warn('Không tải được danh sách bạn bè:', e?.message ?? e))
+        .finally(() => !cancelled && setLoading(false));
+      loadActivity();
+      nudgedIds(userId).then((ids) => !cancelled && setNudged(ids));
+      probeNudge().then((ok) => !cancelled && setNudgeOn(ok));
+
+      // Có lời mời mới / được chấp nhận → cập nhật ngay
+      const unsubscribe = subscribeToFriendships(userId, () => {
+        fetchFriendships()
+          .then((data) => !cancelled && setEntries(data))
+          .catch(() => {});
+        loadActivity();
+      });
+      return () => {
+        cancelled = true;
+        unsubscribe();
+      };
+    }, [userId, loadActivity])
+  );
 
   // Tìm kiếm (đợi người dùng ngừng gõ 300ms)
   useEffect(() => {
     const q = query.trim();
+    // Kết quả của lần gõ cũ về sau lần gõ mới → bỏ qua
+    let stale = false;
     const t = setTimeout(() => {
       if (q.length < 2) {
         setResults([]);
+        setSearching(false);
         return;
       }
       setSearching(true);
@@ -85,18 +129,25 @@ export default function FriendsScreen() {
       const byCode = code && code.length === 8 ? findUserByCode(code).catch(() => null) : Promise.resolve(null);
       Promise.all([searchUsers(q).catch(() => [] as Profile[]), byCode])
         .then(([found, coded]) => {
+          if (stale) return;
           const list = coded && coded.id !== userId ? [coded, ...found.filter((u) => u.id !== coded.id)] : found;
           setResults(list);
         })
         .catch((e) => console.warn('Tìm kiếm lỗi:', e?.message ?? e))
-        .finally(() => setSearching(false));
+        .finally(() => !stale && setSearching(false));
     }, 300);
-    return () => clearTimeout(t);
+    return () => {
+      stale = true;
+      clearTimeout(t);
+    };
   }, [query, userId]);
 
   const byUser = useMemo(() => new Map(entries.map((e) => [e.user.id, e])), [entries]);
   const incoming = entries.filter((e) => e.relation === 'incoming');
-  const friends = entries.filter((e) => e.relation === 'friends');
+  const friends = useMemo(
+    () => sortByActivity(entries.filter((e) => e.relation === 'friends'), activity),
+    [entries, activity]
+  );
   const outgoing = entries.filter((e) => e.relation === 'outgoing');
 
   const run = async (id: string, action: () => Promise<void>) => {
@@ -104,10 +155,19 @@ export default function FriendsScreen() {
     try {
       await action();
       await reload();
+      // Vừa có bạn mới → lấy luôn lần đăng gần nhất của họ để xếp đúng chỗ
+      loadActivity();
     } catch (e: any) {
-      if (!handlePremiumError(e)) appAlert('Không thực hiện được', e?.message ?? String(e));
+      if (!handlePremiumError(e)) {
+        const known = friendRequestErrorTitle(e);
+        if (known) appAlert(known);
+        else appAlert('Không thực hiện được', friendlyError(e));
+      }
+      await reload();
     } finally {
       setBusyId(null);
+      // Từ chối / huỷ lời mời xoá luôn thông báo → đếm lại chấm đỏ
+      refreshUnreadNotifications();
     }
   };
 
@@ -121,6 +181,16 @@ export default function FriendsScreen() {
       },
     ]);
 
+  const nudge = async (entry: FriendEntry) => {
+    if (!userId) return;
+    const outcome = await sendNudge(userId, entry.user.id);
+    if (outcome === 'sent' || outcome === 'limit') {
+      setNudged((list) => (list.includes(entry.user.id) ? list : [...list, entry.user.id]));
+    } else if (outcome === 'unavailable') {
+      setNudgeOn(false);
+    }
+  };
+
   const friendMenu = (entry: FriendEntry) =>
     appAlert(entry.user.display_name, `@${entry.user.username}`, [
       {
@@ -128,6 +198,9 @@ export default function FriendsScreen() {
         icon: 'person-circle-outline',
         onPress: () => router.push({ pathname: '/user/[id]', params: { id: entry.user.id } }),
       },
+      ...(!nudgeOn || nudged.includes(entry.user.id)
+        ? []
+        : [{ text: 'Nhắc đăng món', icon: 'hand-left-outline' as const, onPress: () => nudge(entry) }]),
       { text: 'Huỷ kết bạn', icon: 'person-remove-outline', style: 'destructive', onPress: () => confirmUnfriend(entry) },
       {
         text: 'Chặn',
@@ -174,8 +247,8 @@ export default function FriendsScreen() {
       case 'outgoing':
         return (
           <ActionButton
-            label="Đã gửi"
-            icon="time-outline"
+            label="Huỷ lời mời"
+            icon="close"
             busy={busy}
             onPress={() => run(user.id, () => removeFriendship(entry!.friendshipId))}
           />
@@ -205,7 +278,8 @@ export default function FriendsScreen() {
             tintColor={colors.text}
             onRefresh={async () => {
               setRefreshing(true);
-              await reload();
+              setSuggestKey((k) => k + 1);
+              await Promise.all([reload(), loadActivity()]);
               setRefreshing(false);
             }}
           />
@@ -231,7 +305,11 @@ export default function FriendsScreen() {
           </View>
         )}
 
-        <Pressable style={styles.qrBanner} onPress={() => router.push('/qr')}>
+        <Pressable
+          style={({ pressed }) => [styles.qrBanner, pressed && styles.pressed]}
+          onPress={() => router.push('/qr')}
+          accessibilityRole="button"
+        >
           <Ionicons name="qr-code" size={22} color={colors.accent} />
           <View style={styles.flex}>
             <Text style={styles.qrTitle}>Kết bạn bằng mã QR</Text>
@@ -286,13 +364,14 @@ export default function FriendsScreen() {
                           busy={busyId === e.user.id}
                           onPress={() => run(e.user.id, () => acceptFriendRequest(e.friendshipId))}
                         />
-                        <Pressable
-                          hitSlop={8}
-                          accessibilityLabel="Từ chối"
+                        <IconButton
+                          subtle
+                          icon="close"
+                          label="Từ chối"
+                          color={colors.textMuted}
+                          disabled={busyId === e.user.id}
                           onPress={() => run(e.user.id, () => removeFriendship(e.friendshipId))}
-                        >
-                          <Ionicons name="close" size={22} color={colors.textMuted} />
-                        </Pressable>
+                        />
                       </View>
                     }
                   />
@@ -300,20 +379,26 @@ export default function FriendsScreen() {
               </Section>
             )}
 
+            {userId && <FriendSuggestions meId={userId} refreshKey={suggestKey} onSent={reload} />}
+
             <Section title={`Bạn bè (${friends.length})`}>
               {friends.length === 0 ? (
-                <Text style={styles.empty}>
-                  Chưa có bạn bè. Tìm @username của bạn bè ở ô trên để kết bạn và xem ảnh của nhau.
-                </Text>
+                <EmptyState compact icon="people-outline" title="Chưa có bạn bè" />
               ) : (
                 friends.map((e) => (
                   <UserRow
                     key={e.friendshipId}
                     user={e.user}
+                    activity={activity?.get(e.user.id)}
+                    nudged={nudged.includes(e.user.id)}
                     action={
-                      <Pressable hitSlop={8} accessibilityLabel="Tuỳ chọn" onPress={() => friendMenu(e)}>
-                        <Ionicons name="ellipsis-horizontal" size={20} color={colors.textMuted} />
-                      </Pressable>
+                      <IconButton
+                        subtle
+                        icon="ellipsis-horizontal"
+                        label={`Tuỳ chọn cho ${e.user.display_name}`}
+                        color={colors.textMuted}
+                        onPress={() => friendMenu(e)}
+                      />
                     }
                   />
                 ))
@@ -354,22 +439,51 @@ function Section({ title, children }: { title: string; children: React.ReactNode
   );
 }
 
-function UserRow({ user, action }: { user: Profile; action: React.ReactNode }) {
+function UserRow({
+  user,
+  action,
+  activity,
+  nudged,
+}: {
+  user: Profile;
+  action: React.ReactNode;
+  /** Lần đăng gần nhất (chỉ bạn bè) */
+  activity?: FriendActivity;
+  /** Vừa nhắc đăng món trong 24 giờ qua */
+  nudged?: boolean;
+}) {
+  const posted = activity?.lastPostAt ? timeAgo(activity.lastPostAt) : null;
+  const label = [`${user.display_name}, @${user.username}`, posted && `đăng ${posted}`, nudged && 'đã nhắc']
+    .filter(Boolean)
+    .join(', ');
   return (
     <View style={styles.row}>
       <Pressable
-        style={styles.rowMain}
+        style={({ pressed }) => [styles.rowMain, pressed && styles.pressed]}
         onPress={() => router.push({ pathname: '/user/[id]', params: { id: user.id } })}
+        accessibilityRole="button"
+        accessibilityLabel={label}
       >
-      <Avatar name={user.display_name} seed={user.username} uri={user.avatar_url} />
-      <View style={styles.flex}>
-        <Text style={styles.rowName} numberOfLines={1}>
-          {user.display_name}
-        </Text>
-        <Text style={styles.rowUser} numberOfLines={1}>
-          @{user.username}
-        </Text>
-      </View>
+        <Avatar name={user.display_name} seed={user.username} uri={user.avatar_url} />
+        <View style={styles.flex}>
+          <Text style={styles.rowName} numberOfLines={1}>
+            {user.display_name}
+          </Text>
+          <Text style={styles.rowUser} numberOfLines={1}>
+            @{user.username}
+            {posted ? ` · ${posted}` : ''}
+            {nudged ? <Text style={styles.nudged}> · Đã nhắc</Text> : null}
+          </Text>
+        </View>
+        {activity?.lastThumbUrl ? (
+          <Image
+            source={{ uri: activity.lastThumbUrl }}
+            style={styles.lastThumb}
+            contentFit="cover"
+            transition={120}
+            recyclingKey={user.id}
+          />
+        ) : null}
       </Pressable>
       {action}
     </View>
@@ -445,7 +559,7 @@ const styles = StyleSheet.create({
   searchInput: { flex: 1, color: colors.text, fontSize: 16 },
   loader: { marginTop: 24 },
   section: { gap: 10 },
-  sectionTitle: { color: colors.textMuted, fontWeight: '700', fontSize: 13, textTransform: 'uppercase' },
+  sectionTitle: { ...type.overline, color: colors.textMuted },
   sectionBody: { gap: 4 },
   empty: { color: colors.textMuted, fontSize: 14, lineHeight: 20 },
   row: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 8 },
@@ -461,5 +575,8 @@ const styles = StyleSheet.create({
   qrTitle: { color: colors.accent, fontWeight: '800', fontSize: 15 },
   rowName: { color: colors.text, fontWeight: '700', fontSize: 15 },
   rowUser: { color: colors.textMuted, fontSize: 13, marginTop: 1 },
+  nudged: { color: colors.accentText, fontWeight: '700' },
+  lastThumb: { width: 40, height: 40, borderRadius: radius.sm, backgroundColor: colors.caramelSoft },
   actions: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  pressed: { opacity: 0.7 },
 });

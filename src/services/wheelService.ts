@@ -31,23 +31,20 @@ export type WheelEntry = {
 
 export const WHEEL_MODES: Record<
   WheelMode,
-  { label: string; hint: string; defaultTitle: string; icon: 'cash-outline' | 'restaurant-outline' | 'trophy-outline' }
+  { label: string; defaultTitle: string; icon: 'cash-outline' | 'restaurant-outline' | 'trophy-outline' }
 > = {
   pay: {
     label: 'Chọn người',
-    hint: 'Ai trúng là người được chọn.',
     defaultTitle: 'Ai trả tiền?',
     icon: 'cash-outline',
   },
   food_elim: {
     label: 'Chọn món — loại dần',
-    hint: 'Mỗi lần quay loại 1 món, món cuối cùng được chọn.',
     defaultTitle: 'Ăn gì đây?',
     icon: 'trophy-outline',
   },
   food_spin: {
     label: 'Chọn món — quay 1 lần',
-    hint: 'Quay một lần, món trúng là món được chọn.',
     defaultTitle: 'Ăn gì đây?',
     icon: 'restaurant-outline',
   },

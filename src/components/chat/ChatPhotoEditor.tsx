@@ -9,7 +9,9 @@ import { DRAW_COLORS, DRAW_WIDTHS, DrawLayer } from '@/components/DrawLayer';
 import { FilteredPhoto, FILTERS_SUPPORTED, PhotoEditPanel } from '@/components/FilterPreview';
 import { Button } from '@/components/ui/Button';
 import { colors, radius } from '@/constants/theme';
+import { appAlert } from '@/lib/appAlert';
 import { applyEdit } from '@/lib/applyFilter';
+import { friendlyError } from '@/services/placeService';
 import { isEdited, NO_EDIT, withoutPremium, type PhotoEdit } from '@/lib/photoFilters';
 
 export type EditedPhoto = { uri: string; width: number; height: number };
@@ -43,14 +45,20 @@ export function ChatPhotoEditor({
   const send = async () => {
     if (sending) return;
     setSending(true);
+    let uri: string | null = null;
     try {
-      const uri = await applyEdit(photo.uri, withoutPremium(edit), 88, null);
-      await onSend({ uri, width: photo.width, height: photo.height });
-    } catch {
-      // nơi gọi đã báo lỗi; giữ khung chỉnh để người dùng thử lại
-    } finally {
-      setSending(false);
+      uri = await applyEdit(photo.uri, withoutPremium(edit), 88, null);
+    } catch (e: any) {
+      appAlert('Không chỉnh được ảnh', friendlyError(e));
     }
+    if (uri) {
+      try {
+        await onSend({ uri, width: photo.width, height: photo.height });
+      } catch {
+        // nơi gọi đã báo lỗi; giữ khung chỉnh (bộ lọc, nét vẽ) để người dùng thử lại
+      }
+    }
+    setSending(false);
   };
 
   return (
@@ -70,7 +78,8 @@ export function ChatPhotoEditor({
           showsVerticalScrollIndicator={false}
         >
           <View style={[styles.frame, { width: size, height: size }]}>
-            {isEdited(edit) ? (
+            {/* Nét vẽ do DrawLayer vẽ đè lên → chỉ vẽ tay thì không cần giải mã ảnh bằng Skia */}
+            {isEdited({ ...edit, strokes: [] }) ? (
               <FilteredPhoto uri={photo.uri} edit={edit} size={size} />
             ) : (
               <Image source={{ uri: photo.uri }} style={StyleSheet.absoluteFill} contentFit="cover" />

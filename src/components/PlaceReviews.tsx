@@ -1,4 +1,5 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
+import { router } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
 import { Image } from 'expo-image';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, View } from 'react-native';
@@ -6,13 +7,17 @@ import { ActivityIndicator, Pressable, ScrollView, StyleSheet, View } from 'reac
 import { Text, TextInput } from '@/components/AppText';
 import { Avatar } from '@/components/Avatar';
 import { StarRating } from '@/components/StarRating';
+import { Button } from '@/components/ui/Button';
 import { colors, radius } from '@/constants/theme';
 import { formatMoney } from '@/lib/money';
+import { askReport } from '@/lib/report';
+import { friendlyError } from '@/services/placeService';
 import { timeAgo } from '@/services/postService';
 import {
   deleteReview,
   fetchMyUnreviewedPosts,
   fetchReviews,
+  REVIEWS_PAGE,
   reviewStats,
   saveReview,
   subscribeToReviews,
@@ -38,7 +43,7 @@ const MAX_PER_PLACE = 10;
 const stats = reviewStats;
 
 export function PlaceReviews({ placeId, meId, onStatsChange, autoEditId, onAutoEditDone }: Props) {
-  // Chỉ xét lúc mở thẻ quán (component được tạo lại theo từng quán)
+  // Chỉ xét lúc mở thẻ quán (component được tạo lại theo từng quán / từng lần đi từ hồ sơ)
   const wantEdit = useRef(autoEditId ?? null);
   const [reviews, setReviews] = useState<Review[]>([]);
   const [loading, setLoading] = useState(true);
@@ -50,14 +55,25 @@ export function PlaceReviews({ placeId, meId, onStatsChange, autoEditId, onAutoE
   // Món (lần check-in) của tôi ở quán này để gắn vào đánh giá; postId = món đang chọn
   const [myPosts, setMyPosts] = useState<ReviewPost[]>([]);
   const [postId, setPostId] = useState<string | null>(null);
+  // Danh sách mới nhất, để realtime biết đánh giá bị xoá có phải của quán này không
+  const reviewsRef = useRef<Review[]>([]);
+  useEffect(() => {
+    reviewsRef.current = reviews;
+  }, [reviews]);
 
   const mineList = reviews.filter((r) => r.user_id === meId);
   const others = reviews.filter((r) => r.user_id !== meId);
 
-  const applyList = (list: Review[]) => {
-    setReviews(list);
+  // Đủ REVIEWS_PAGE đánh giá thì danh sách có thể bị cắt → giữ điểm do server tính, không tự tính lại
+  const reportStats = (list: Review[]) => {
+    if (list.length >= REVIEWS_PAGE) return;
     const s = stats(list);
     onStatsChange?.(s.avg, s.count);
+  };
+
+  const applyList = (list: Review[]) => {
+    setReviews(list);
+    reportStats(list);
   };
 
   // Nạp các món chưa có đánh giá (cộng món của chính đánh giá đang sửa)
@@ -122,13 +138,30 @@ export function PlaceReviews({ placeId, meId, onStatsChange, autoEditId, onAutoE
   // Người khác thêm / sửa / xoá đánh giá → danh sách và điểm sao tự cập nhật (không đụng vào ô đang gõ của mình)
   useEffect(() => {
     let active = true;
-    const unsubscribe = subscribeToReviews(placeId, () => {
+    const unsubscribe = subscribeToReviews(placeId, (deletedId) => {
+      if (deletedId) {
+        // Sự kiện xoá chỉ có id: đánh giá mình đang giữ thì bỏ khỏi danh sách, id lạ (quán khác) thì thôi
+        const current = reviewsRef.current;
+        if (!current.some((r) => r.id === deletedId)) return;
+        const list = current.filter((r) => r.id !== deletedId);
+        reviewsRef.current = list;
+        setReviews(list);
+        // Danh sách đang bị cắt (đủ 1 trang) thì giữ điểm do server tính
+        if (current.length < REVIEWS_PAGE) {
+          const st = stats(list);
+          onStatsChange?.(st.avg, st.count);
+        }
+        setEditingId((cur) => (cur === deletedId ? null : cur));
+        return;
+      }
       fetchReviews(placeId)
         .then((list) => {
           if (!active) return;
           setReviews(list);
-          const st = stats(list);
-          onStatsChange?.(st.avg, st.count);
+          if (list.length < REVIEWS_PAGE) {
+            const st = stats(list);
+            onStatsChange?.(st.avg, st.count);
+          }
         })
         .catch(() => {});
     });
@@ -141,10 +174,7 @@ export function PlaceReviews({ placeId, meId, onStatsChange, autoEditId, onAutoE
   }, [placeId]);
 
   const save = async () => {
-    if (rating < 1) {
-      appAlert('Chưa chấm sao', 'Chọn từ 1 đến 5 sao nhé.');
-      return;
-    }
+    if (rating < 1) return;
     setSaving(true);
     try {
       const editing = editingId && editingId !== 'new' ? editingId : undefined;
@@ -153,8 +183,8 @@ export function PlaceReviews({ placeId, meId, onStatsChange, autoEditId, onAutoE
       await saveReview(placeId, rating, comment, editing, postId === keepOld ? undefined : postId);
       applyList(await fetchReviews(placeId));
       setEditingId(null);
-    } catch (e: any) {
-      appAlert('Không lưu được đánh giá', e?.message ?? String(e));
+    } catch (e) {
+      appAlert('Không lưu được đánh giá', friendlyError(e));
     } finally {
       setSaving(false);
     }
@@ -174,8 +204,8 @@ export function PlaceReviews({ placeId, meId, onStatsChange, autoEditId, onAutoE
             if (editingId === r.id) setEditingId(null);
             // Không còn đánh giá nào của tôi → mở sẵn ô viết
             if (!list.some((x) => x.user_id === meId)) startNew();
-          } catch (e: any) {
-            appAlert('Không xoá được', e?.message ?? String(e));
+          } catch (e) {
+            appAlert('Không xoá được', friendlyError(e));
           }
         },
       },
@@ -207,7 +237,7 @@ export function PlaceReviews({ placeId, meId, onStatsChange, autoEditId, onAutoE
           />
           {myPosts.length > 0 && (
             <View style={styles.dishPick}>
-              <Text style={styles.dishPickLabel}>Gắn với món bạn đã check-in (tuỳ chọn)</Text>
+              <Text style={styles.dishPickLabel}>Gắn món</Text>
               <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.dishPickRow}>
                 {myPosts.map((p) => {
                   const on = postId === p.id;
@@ -216,6 +246,7 @@ export function PlaceReviews({ placeId, meId, onStatsChange, autoEditId, onAutoE
                       key={p.id}
                       style={[styles.dishChip, on && styles.dishChipOn]}
                       onPress={() => setPostId(on ? null : p.id)}
+                      accessibilityRole="button"
                       accessibilityLabel={`Gắn món ${p.dish ?? 'đã check-in'}`}
                       accessibilityState={{ selected: on }}
                     >
@@ -235,37 +266,19 @@ export function PlaceReviews({ placeId, meId, onStatsChange, autoEditId, onAutoE
             </View>
           )}
           <View style={styles.editorActions}>
-            {hasMine && (
-              <Pressable style={styles.ghostBtn} onPress={() => setEditingId(null)}>
-                <Text style={styles.ghostText}>Huỷ</Text>
-              </Pressable>
-            )}
-            <Pressable
-              style={({ pressed }) => [styles.saveBtn, (pressed || saving) && styles.dim]}
-              onPress={save}
-              disabled={saving}
-            >
-              {saving ? (
-                <ActivityIndicator color={colors.onAccent} />
-              ) : (
-                <Text style={styles.saveText}>Lưu đánh giá</Text>
-              )}
-            </Pressable>
+            {hasMine && <Button variant="ghost" size="sm" label="Huỷ" onPress={() => setEditingId(null)} disabled={saving} />}
+            {/* Chưa chấm sao thì chưa lưu được (nút mờ) */}
+            <Button size="sm" label="Lưu đánh giá" onPress={save} loading={saving} disabled={rating < 1} />
           </View>
         </View>
       ) : (
-        <Pressable
-          style={({ pressed }) => [styles.addBtn, pressed && styles.dim]}
-          onPress={() =>
-            mineList.length >= MAX_PER_PLACE
-              ? appAlert('Đủ số đánh giá', `Bạn viết được tối đa ${MAX_PER_PLACE} đánh giá cho mỗi quán. Hãy sửa hoặc xoá bớt.`)
-              : startNew()
-          }
-          accessibilityLabel="Thêm đánh giá"
-        >
-          <Ionicons name="add-circle-outline" size={20} color={colors.textMuted} />
-          <Text style={styles.addText}>{hasMine ? 'Thêm đánh giá mới' : 'Viết đánh giá'}</Text>
-        </Pressable>
+        <Button
+          variant="secondary"
+          icon="add-circle-outline"
+          label={hasMine ? 'Thêm đánh giá mới' : 'Viết đánh giá'}
+          full
+          onPress={() => (mineList.length >= MAX_PER_PLACE ? appAlert(`Tối đa ${MAX_PER_PLACE} đánh giá mỗi quán`) : startNew())}
+        />
       )}
 
       {/* Đánh giá của tôi luôn nằm trên cùng (mới nhất trước), người khác xếp theo ngày bên dưới */}
@@ -274,10 +287,8 @@ export function PlaceReviews({ placeId, meId, onStatsChange, autoEditId, onAutoE
           key={r.id}
           review={r}
           actions={
-            <Pressable
-              style={styles.moreBtn}
-              hitSlop={8}
-              accessibilityLabel="Tuỳ chọn đánh giá"
+            <MoreButton
+              label="Tuỳ chọn đánh giá"
               onPress={() =>
                 appAlert('Đánh giá của bạn', undefined, [
                   { text: 'Sửa đánh giá', icon: 'create-outline', onPress: () => startEdit(r) },
@@ -285,44 +296,97 @@ export function PlaceReviews({ placeId, meId, onStatsChange, autoEditId, onAutoE
                   { text: 'Đóng', style: 'cancel' },
                 ])
               }
-            >
-              <Ionicons name="ellipsis-horizontal" size={18} color={colors.textMuted} />
-            </Pressable>
+            />
           }
         />
       ))}
 
-      {/* Đánh giá của mọi người */}
+      {/* Đánh giá của mọi người: bấm tên → trang người đó, "…" → báo cáo */}
       {others.length > 0 && (
         <View style={styles.list}>
           <Text style={styles.sectionTitle}>Đánh giá ({others.length})</Text>
           {others.map((r) => (
-            <ReviewRow key={r.id} review={r} />
+            <ReviewRow
+              key={r.id}
+              review={r}
+              onOpenAuthor={() => router.push({ pathname: '/user/[id]', params: { id: r.user_id } })}
+              actions={
+                <MoreButton
+                  label="Tuỳ chọn đánh giá"
+                  onPress={() =>
+                    appAlert(r.author?.display_name ?? 'Đánh giá', undefined, [
+                      {
+                        text: 'Báo cáo đánh giá',
+                        icon: 'flag-outline',
+                        style: 'destructive',
+                        onPress: () =>
+                          askReport(
+                            { userId: r.user_id, details: `Đánh giá ${r.id} (quán ${placeId}): ${r.comment ?? ''}` },
+                            'đánh giá này'
+                          ),
+                      },
+                      { text: 'Đóng', style: 'cancel' },
+                    ])
+                  }
+                />
+              }
+            />
           ))}
         </View>
       )}
-      {others.length === 0 && !hasMine && !editingId && <Text style={styles.empty}>Chưa có đánh giá nào.</Text>}
+      {others.length === 0 && !hasMine && !editingId && <Text style={styles.empty}>Chưa có đánh giá</Text>}
     </View>
   );
 }
 
-function ReviewRow({ review, actions }: { review: Review; actions?: React.ReactNode }) {
+function MoreButton({ label, onPress }: { label: string; onPress: () => void }) {
+  return (
+    <Pressable style={styles.moreBtn} hitSlop={8} accessibilityRole="button" accessibilityLabel={label} onPress={onPress}>
+      <Ionicons name="ellipsis-horizontal" size={18} color={colors.textMuted} />
+    </Pressable>
+  );
+}
+
+function ReviewRow({
+  review,
+  actions,
+  onOpenAuthor,
+}: {
+  review: Review;
+  actions?: React.ReactNode;
+  /** Có → bấm ảnh / tên để mở trang người viết */
+  onOpenAuthor?: () => void;
+}) {
   const name = review.author?.display_name ?? 'Ai đó';
+  const head = (
+    <>
+      <Avatar name={name} seed={review.author?.username ?? review.user_id} uri={review.author?.avatar_url} size={36} />
+      <View style={styles.rowInfo}>
+        <View style={styles.rowNameLine}>
+          <Text style={styles.rowName} numberOfLines={1}>
+            {name}
+          </Text>
+          <Text style={styles.rowTime}>{timeAgo(review.updated_at)}</Text>
+        </View>
+        <StarRating value={review.rating} size={14} />
+      </View>
+    </>
+  );
   return (
     <View style={styles.row}>
       {/* Tên + sao xếp thành 1 cột, cao bằng và căn giữa theo ảnh đại diện */}
-      <View style={styles.rowTop}>
-        <Avatar name={name} seed={review.author?.username ?? review.user_id} size={36} />
-        <View style={styles.rowInfo}>
-          <View style={styles.rowNameLine}>
-            <Text style={styles.rowName} numberOfLines={1}>
-              {name}
-            </Text>
-            <Text style={styles.rowTime}>{timeAgo(review.updated_at)}</Text>
-          </View>
-          <StarRating value={review.rating} size={14} />
-        </View>
-      </View>
+      {onOpenAuthor ? (
+        <Pressable
+          style={({ pressed }) => [styles.rowTop, pressed && styles.dim]}
+          onPress={onOpenAuthor}
+          accessibilityRole="button"
+          accessibilityLabel={`${name}, ${review.rating} sao`}
+        >
+          {head}
+        </Pressable>
+      ) : (
+        <View style={styles.rowTop}>{head}</View>
+      )}
       {review.post ? (
         <View style={styles.rowBody}>
           <View style={styles.dishLine}>
@@ -351,10 +415,9 @@ function ReviewRow({ review, actions }: { review: Review; actions?: React.ReactN
 
 const styles = StyleSheet.create({
   wrap: { gap: 16, paddingHorizontal: 16 },
-  flex: { flex: 1, gap: 4 },
   loader: { marginVertical: 12 },
   editor: { backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, borderRadius: 20, padding: 14, gap: 12 },
-  editorHeader: { gap: 10 },
+  editorHeader: { gap: 4 },
   editorTitle: { color: colors.text, fontWeight: '800', fontSize: 15 },
   input: {
     backgroundColor: colors.surfaceHigh,
@@ -368,21 +431,10 @@ const styles = StyleSheet.create({
     textAlignVertical: 'top',
   },
   editorActions: { flexDirection: 'row', justifyContent: 'flex-end', gap: 10 },
-  ghostBtn: { paddingHorizontal: 16, height: 40, justifyContent: 'center' },
-  ghostText: { color: colors.textMuted, fontWeight: '700' },
-  saveBtn: {
-    backgroundColor: colors.accent,
-    paddingHorizontal: 18,
-    height: 40,
-    borderRadius: radius.pill,
-    justifyContent: 'center',
-  },
-  saveText: { color: colors.onAccent, fontWeight: '800' },
   dim: { opacity: 0.6 },
   list: { gap: 12 },
   sectionTitle: { color: colors.textMuted, fontWeight: '700', fontSize: 13, textTransform: 'uppercase' },
-  // Mỗi đánh giá là 1 thẻ: ảnh đại diện nằm gọn trong khung cùng nội dung
-  // Mỗi đánh giá là 1 thẻ bo tròn
+  // Mỗi đánh giá là 1 thẻ bo tròn: ảnh đại diện nằm gọn trong khung cùng nội dung
   row: {
     gap: 8,
     padding: 12,
@@ -428,16 +480,6 @@ const styles = StyleSheet.create({
   dishChipName: { color: colors.text, fontSize: 13, fontWeight: '700' },
   dishChipNameOn: { color: colors.accent },
   dishChipSub: { color: colors.textMuted, fontSize: 11 },
-  addBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-    height: 46,
-    borderRadius: radius.pill,
-    backgroundColor: colors.surfaceHigh,
-  },
-  addText: { color: colors.textMuted, fontWeight: '700', fontSize: 15 },
   moreBtn: {
     width: 34,
     height: 28,
@@ -449,8 +491,6 @@ const styles = StyleSheet.create({
   rowName: { color: colors.text, fontWeight: '700', fontSize: 14, flexShrink: 1 },
   rowTime: { color: colors.textMuted, fontSize: 12 },
   rowActions: { position: 'absolute', top: 8, right: 8 },
-  link: { color: colors.accent, fontWeight: '700', fontSize: 13 },
-  linkDanger: { color: colors.danger },
   comment: { color: colors.text, fontSize: 14, lineHeight: 20 },
   empty: { color: colors.textMuted, fontSize: 14 },
 });

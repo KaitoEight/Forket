@@ -18,6 +18,7 @@ import {
   type WheelEntry,
   type WheelGame,
 } from '@/services/wheelService';
+import { friendlyError } from '@/services/placeService';
 
 /** Mỗi người thêm tối đa chừng này món (server cũng chặn) */
 const MAX_PER_PERSON = 5;
@@ -117,8 +118,8 @@ export function WheelSheet({ game, entries, title, meId, canManage, people, onCl
     try {
       await fn();
       await onChanged();
-    } catch (e: any) {
-      setError(e?.message ?? String(e));
+    } catch (e) {
+      setError(friendlyError(e) ?? 'Không thực hiện được');
     } finally {
       setBusy(false);
     }
@@ -157,11 +158,11 @@ export function WheelSheet({ game, entries, title, meId, canManage, people, onCl
             <Text style={styles.title} numberOfLines={2}>
               {title}
             </Text>
-            <Pressable onPress={onClose} accessibilityLabel="Đóng" hitSlop={10}>
+            <Pressable onPress={onClose} accessibilityRole="button" accessibilityLabel="Đóng" hitSlop={10}>
               <Ionicons name="close" size={24} color={colors.textMuted} />
             </Pressable>
           </View>
-          <Text style={styles.hint}>{mode.label} · {mode.hint}</Text>
+          <Text style={styles.hint}>{mode.label}</Text>
 
           <ScrollView contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
             <View style={styles.wheelWrap}>
@@ -231,7 +232,9 @@ export function WheelSheet({ game, entries, title, meId, canManage, people, onCl
                           <Pressable
                             onPress={() => dropEntry(e)}
                             disabled={busy}
-                            hitSlop={8}
+                            // Icon 17px + 14px mỗi phía ≈ 45px vùng chạm
+                            hitSlop={14}
+                            accessibilityRole="button"
                             accessibilityLabel={`Xoá ${e.label}`}
                           >
                             <Ionicons name="close-circle" size={17} color={colors.textMuted} />

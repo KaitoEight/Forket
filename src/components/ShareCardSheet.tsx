@@ -2,7 +2,6 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import * as Sharing from 'expo-sharing';
 import { useRef, useState, type ComponentRef } from 'react';
 import {
-  ActivityIndicator,
   // Ảnh của react-native (Fresco) chụp lại được trên Android; ảnh bitmap phần cứng thì không
   Image,
   Modal,
@@ -17,7 +16,8 @@ import { captureRef } from 'react-native-view-shot';
 
 import { Text } from '@/components/AppText';
 import { BrandMark } from '@/components/BrandMark';
-import { colors, lightColors as L, radius } from '@/constants/theme';
+import { Button } from '@/components/ui/Button';
+import { lightColors as L, radius } from '@/constants/theme';
 import { appAlert } from '@/lib/appAlert';
 import { formatMoney } from '@/lib/money';
 
@@ -53,14 +53,23 @@ export function ShareCardSheet({ post, onClose }: { post: ShareCardPost | null; 
   const photoSize = cardWidth - PAD * 2;
   const cardRef = useRef<ComponentRef<typeof View>>(null);
   const [loadedUri, setLoadedUri] = useState<string | null>(null);
+  const [failedUri, setFailedUri] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
   const [busy, setBusy] = useState(false);
   const [shownFor, setShownFor] = useState(post);
   // Mở thẻ khác (hoặc đóng) → chờ ảnh tải lại rồi mới cho chụp
   if (post !== shownFor) {
     setShownFor(post);
     setLoadedUri(null);
+    setFailedUri(null);
   }
   const ready = !!post && loadedUri === post.image_url;
+  // Ảnh tải hỏng → không cho chia sẻ thẻ trống, cho tải lại
+  const failed = !!post && !ready && failedUri === post.image_url;
+  const reload = () => {
+    setFailedUri(null);
+    setAttempt((n) => n + 1);
+  };
 
   const share = async () => {
     if (!cardRef.current || busy) return;
@@ -73,7 +82,8 @@ export function ShareCardSheet({ post, onClose }: { post: ShareCardPost | null; 
       const uri = await captureRef(cardRef, { format: 'jpg', quality: 0.92, result: 'tmpfile' });
       await Sharing.shareAsync(uri, { mimeType: 'image/jpeg', UTI: 'public.jpeg', dialogTitle: 'Chia sẻ check-in' });
     } catch (e: any) {
-      appAlert('Không chia sẻ được', e?.message ?? String(e));
+      console.warn('Không chia sẻ được thẻ:', e?.message ?? e);
+      appAlert('Không chia sẻ được');
     } finally {
       setBusy(false);
     }
@@ -82,7 +92,7 @@ export function ShareCardSheet({ post, onClose }: { post: ShareCardPost | null; 
   return (
     <Modal visible={!!post} transparent animationType="fade" onRequestClose={onClose} statusBarTranslucent>
       <View style={[styles.backdrop, { paddingTop: insets.top + 16, paddingBottom: insets.bottom + 16 }]}>
-        <Pressable style={StyleSheet.absoluteFill} onPress={onClose} accessibilityLabel="Đóng" />
+        <Pressable style={StyleSheet.absoluteFill} onPress={onClose} accessibilityRole="button" accessibilityLabel="Đóng" />
         {post && (
           <>
             {/* Khung ngoài bo góc cho đẹp lúc xem trước; ảnh xuất ra là phần bên trong (góc vuông, không bị viền đen) */}
@@ -90,11 +100,12 @@ export function ShareCardSheet({ post, onClose }: { post: ShareCardPost | null; 
               <View ref={cardRef} collapsable={false} style={styles.card}>
                 <View style={[styles.photo, { width: photoSize, height: photoSize }]}>
                   <Image
+                    key={`${post.image_url}#${attempt}`}
                     source={{ uri: post.image_url }}
                     style={StyleSheet.absoluteFill}
                     resizeMode="cover"
                     onLoad={() => setLoadedUri(post.image_url)}
-                    onError={() => setLoadedUri(post.image_url)}
+                    onError={() => setFailedUri(post.image_url)}
                   />
                   {post.caption ? (
                     <View style={styles.captionPill}>
@@ -135,27 +146,21 @@ export function ShareCardSheet({ post, onClose }: { post: ShareCardPost | null; 
             </View>
 
             <View style={[styles.actions, { width: cardWidth }]}>
-              <Pressable
-                style={({ pressed }) => [styles.btn, styles.btnClose, pressed && styles.pressed]}
-                onPress={onClose}
-              >
-                <Text style={styles.btnCloseText}>Đóng</Text>
-              </Pressable>
-              <Pressable
-                style={({ pressed }) => [styles.btn, styles.btnShare, (!ready || busy) && styles.dim, pressed && styles.pressed]}
-                disabled={!ready || busy}
-                onPress={share}
-                accessibilityLabel="Chia sẻ ảnh"
-              >
-                {!ready || busy ? (
-                  <ActivityIndicator color={colors.onAccent} />
-                ) : (
-                  <>
-                    <Ionicons name={SHARE_ICON} size={18} color={colors.onAccent} />
-                    <Text style={styles.btnShareText}>Chia sẻ</Text>
-                  </>
-                )}
-              </Pressable>
+              <Button label="Đóng" variant="secondary" full onPress={onClose} style={styles.btn} />
+              {failed ? (
+                <Button label="Thử lại" icon="refresh" full onPress={reload} style={styles.btn} />
+              ) : (
+                <Button
+                  label="Chia sẻ"
+                  icon={SHARE_ICON}
+                  full
+                  // Chờ ảnh tải xong mới chụp được thẻ
+                  loading={!ready || busy}
+                  onPress={share}
+                  accessibilityLabel="Chia sẻ ảnh"
+                  style={styles.btn}
+                />
+              )}
             </View>
           </>
         )}
@@ -205,19 +210,6 @@ const styles = StyleSheet.create({
   brand: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   brandText: { color: L.accent, fontSize: 16, fontWeight: '800' },
   actions: { flexDirection: 'row', gap: 10 },
-  btn: {
-    flex: 1,
-    height: 48,
-    borderRadius: radius.pill,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-  },
-  btnClose: { backgroundColor: 'rgba(255,255,255,0.14)' },
-  btnCloseText: { color: colors.onPhoto, fontSize: 15, fontWeight: '700' },
-  btnShare: { backgroundColor: colors.accent },
-  btnShareText: { color: colors.onAccent, fontSize: 15, fontWeight: '800' },
-  dim: { opacity: 0.6 },
-  pressed: { opacity: 0.85 },
+  // 2 nút chia đều hàng
+  btn: { flex: 1 },
 });

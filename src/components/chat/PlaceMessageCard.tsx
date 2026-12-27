@@ -14,7 +14,7 @@ import { appAlert } from '@/lib/appAlert';
 import { formatInviteTime } from '@/lib/inviteTime';
 import type { ChatPlace, Vote } from '@/services/chatService';
 import { peekPlaceStats, loadPlaceStats } from '@/services/placeStats';
-import type { MapPlace } from '@/services/placeService';
+import { friendlyError, type MapPlace } from '@/services/placeService';
 import { StarRating } from '@/components/StarRating';
 import { toggleMustTry, useMustTryIds } from '@/services/mustTryService';
 
@@ -86,7 +86,12 @@ export function PlaceMessageCard({ kind, place, note, inviteAt, senderRating, mi
         </View>
       )}
 
-      <Pressable onPress={openMap} style={styles.cover}>
+      <Pressable
+        onPress={openMap}
+        style={styles.cover}
+        accessibilityRole="button"
+        accessibilityLabel={`${place.name}, xem trên bản đồ`}
+      >
         {stats?.cover_url ? (
           <Image source={{ uri: stats.cover_url }} style={StyleSheet.absoluteFill} contentFit="cover" transition={150} />
         ) : (
@@ -119,17 +124,18 @@ export function PlaceMessageCard({ kind, place, note, inviteAt, senderRating, mi
       </View>
 
       <View style={styles.links}>
-        <Pressable style={styles.link} onPress={openMap} accessibilityLabel="Xem trên bản đồ" hitSlop={4}>
+        <Pressable style={styles.link} onPress={openMap} accessibilityRole="button" accessibilityLabel="Xem trên bản đồ" hitSlop={4}>
           <Ionicons name="map-outline" size={21} color={colors.accent} />
         </Pressable>
         <View style={styles.linkDivider} />
-        <Pressable style={styles.link} onPress={directions} accessibilityLabel="Chỉ đường" hitSlop={4}>
+        <Pressable style={styles.link} onPress={directions} accessibilityRole="button" accessibilityLabel="Chỉ đường" hitSlop={4}>
           <Ionicons name="navigate-outline" size={21} color={colors.accent} />
         </Pressable>
         <View style={styles.linkDivider} />
         <Pressable
           style={styles.link}
-          onPress={() => toggleMustTry(place.id).catch((e) => appAlert('Không lưu được quán', e?.message ?? String(e)))}
+          onPress={() => toggleMustTry(place.id).catch((e) => appAlert('Không lưu được quán', friendlyError(e)))}
+          accessibilityRole="button"
           accessibilityLabel={mustTry ? 'Bỏ khỏi Yêu thích' : 'Thêm vào Yêu thích'}
           hitSlop={4}
         >

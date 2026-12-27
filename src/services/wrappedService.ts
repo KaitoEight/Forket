@@ -23,12 +23,14 @@ export type Wrapped = {
   spentCount: number;
 };
 
-/** Ảnh check-in của tôi trong 1 năm */
+const PAGE = 1000;
+
+/** Ảnh check-in của tôi trong 1 năm (đọc hết từng trang: mỗi lần server trả tối đa ~1000 dòng) */
 export async function fetchYearPosts(year: number): Promise<YearPost[]> {
   const me = await requireUserId();
   const from = new Date(year, 0, 1).toISOString();
   const to = new Date(year + 1, 0, 1).toISOString();
-  const query = (fields: string) =>
+  const query = (fields: string, offset: number) =>
     supabase
       .from('posts')
       .select(fields)
@@ -36,13 +38,39 @@ export async function fetchYearPosts(year: number): Promise<YearPost[]> {
       .gte('created_at', from)
       .lt('created_at', to)
       .order('created_at', { ascending: true })
-      .limit(1000);
-  const fields = 'id, created_at, dish, price, place:places(id, name, tags)';
-  let { data, error } = await query(fields);
+      .order('id', { ascending: true })
+      .range(offset, offset + PAGE - 1);
   // Chưa chạy SQL món + giá → vẫn tổng kết được phần còn lại
-  if (error?.code === '42703') ({ data, error } = await query('id, created_at, place:places(id, name, tags)'));
+  let fields = 'id, created_at, dish, price, place:places(id, name, tags)';
+  const all: YearPost[] = [];
+  for (let offset = 0; ; ) {
+    let { data, error } = await query(fields, offset);
+    if (error?.code === '42703') {
+      fields = 'id, created_at, place:places(id, name, tags)';
+      ({ data, error } = await query(fields, offset));
+    }
+    if (error) throw error;
+    const page = (data ?? []) as unknown as YearPost[];
+    for (const p of page) all.push({ ...p, dish: p.dish ?? null, price: p.price ?? null });
+    if (page.length < PAGE) break;
+    offset += page.length;
+  }
+  return all;
+}
+
+/** Năm có check-in đầu tiên của tôi (chưa có thì null) → các năm xem lại được */
+export async function fetchFirstPostYear(): Promise<number | null> {
+  const me = await requireUserId();
+  const { data, error } = await supabase
+    .from('posts')
+    .select('created_at')
+    .eq('created_by', me)
+    .order('created_at', { ascending: true })
+    .limit(1)
+    .maybeSingle();
   if (error) throw error;
-  return ((data ?? []) as unknown as YearPost[]).map((p) => ({ ...p, dish: p.dish ?? null, price: p.price ?? null }));
+  const first = (data as { created_at?: string } | null)?.created_at;
+  return first ? new Date(first).getFullYear() : null;
 }
 
 export function buildWrapped(year: number, posts: YearPost[]): Wrapped {

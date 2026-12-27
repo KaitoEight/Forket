@@ -4,6 +4,7 @@ import { Pressable, StyleSheet } from 'react-native';
 
 import { Text } from '@/components/AppText';
 import { appAlert } from '@/lib/appAlert';
+import { friendlyError } from '@/services/placeService';
 
 type Props = {
   placeId: string;
@@ -28,8 +29,8 @@ export function PlaceListButton({ placeId, active, toggle, icon, label, tone, co
     setBusy(true);
     try {
       await toggle(placeId);
-    } catch (e: any) {
-      appAlert('Không lưu được', e?.message ?? String(e));
+    } catch (e) {
+      appAlert('Không lưu được', friendlyError(e));
     } finally {
       setBusy(false);
     }
@@ -38,8 +39,9 @@ export function PlaceListButton({ placeId, active, toggle, icon, label, tone, co
   return (
     <Pressable
       onPress={press}
+      accessibilityRole="button"
       accessibilityLabel={active ? label.on : label.off}
-      accessibilityState={{ selected: active }}
+      accessibilityState={{ selected: active, busy }}
       style={({ pressed }) => [
         styles.btn,
         compact && styles.compact,

@@ -1,6 +1,6 @@
 import { router } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, KeyboardAvoidingView, ScrollView, StyleSheet } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -14,21 +14,38 @@ import type { Profile } from '@/lib/auth';
 import { createGroup } from '@/services/chatService';
 import { fetchFriends } from '@/services/friendService';
 import { appAlert } from '@/lib/appAlert';
+import { friendlyError } from '@/services/placeService';
 
 export default function NewGroupScreen() {
   const insets = useSafeAreaInsets();
   const [friends, setFriends] = useState<Profile[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
   const [name, setName] = useState('');
   const [selected, setSelected] = useState<string[]>([]);
   const [creating, setCreating] = useState(false);
 
-  useEffect(() => {
+  const loadFriends = useCallback(() => {
     fetchFriends()
-      .then(setFriends)
-      .catch((e) => console.warn('Không tải được bạn bè:', e?.message ?? e))
+      .then((list) => {
+        setFriends(list);
+        setLoadError(false);
+      })
+      .catch((e) => {
+        console.warn('Không tải được bạn bè:', e?.message ?? e);
+        setLoadError(true);
+      })
       .finally(() => setLoading(false));
   }, []);
+
+  useEffect(() => {
+    loadFriends();
+  }, [loadFriends]);
+
+  const retry = () => {
+    setLoading(true);
+    loadFriends();
+  };
 
   const toggle = (id: string) =>
     setSelected((list) => (list.includes(id) ? list.filter((x) => x !== id) : [...list, id]));
@@ -42,7 +59,7 @@ export default function NewGroupScreen() {
       const id = await createGroup(name, selected);
       router.replace({ pathname: '/chat/[id]', params: { id } });
     } catch (e: any) {
-      appAlert('Không tạo được nhóm', e?.message ?? String(e));
+      appAlert('Không tạo được nhóm', friendlyError(e));
       setCreating(false);
     }
   };
@@ -73,6 +90,14 @@ export default function NewGroupScreen() {
         <Text style={styles.section}>Thêm bạn bè{selected.length > 0 ? ` · ${selected.length}` : ''}</Text>
         {loading ? (
           <ActivityIndicator color={colors.accent} />
+        ) : loadError && friends.length === 0 ? (
+          <EmptyState
+            compact
+            icon="cloud-offline-outline"
+            tone="danger"
+            title="Không tải được bạn bè"
+            action={{ label: 'Thử lại', icon: 'refresh', onPress: retry }}
+          />
         ) : friends.length === 0 ? (
           <EmptyState
             compact

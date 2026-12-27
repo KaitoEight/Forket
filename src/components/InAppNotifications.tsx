@@ -1,7 +1,7 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { router, usePathname } from 'expo-router';
-import { useEffect, useRef, useState } from 'react';
-import { Animated, Pressable, StyleSheet, View } from 'react-native';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AccessibilityInfo, Animated, PanResponder, Pressable, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Text } from '@/components/AppText';
@@ -9,7 +9,7 @@ import { Avatar } from '@/components/Avatar';
 import { GroupAvatar } from '@/components/GroupAvatar';
 import { colors } from '@/constants/theme';
 import { supabase } from '@/lib/supabase';
-import { fetchMessageById, previewText, subscribeToMessages } from '@/services/chatService';
+import { checkConversationMuted, fetchMessageById, previewText, subscribeToMessages } from '@/services/chatService';
 import {
   describeNotification,
   fetchNotificationById,
@@ -39,12 +39,42 @@ export function InAppNotifications({ userId }: { userId: string }) {
   const [notice, setNotice] = useState<Notice | null>(null);
   // Giá trị animation tạo 1 lần (useState thay vì useRef để được đọc trong lúc render)
   const [slide] = useState(() => new Animated.Value(0));
+  // Kéo banner lên để ẩn
+  const [drag] = useState(() => new Animated.Value(0));
   const hideTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const counter = useRef(0);
 
   useEffect(() => {
     pathRef.current = pathname;
   }, [pathname]);
+
+  const hideNow = useCallback(() => {
+    Animated.timing(slide, { toValue: 0, duration: 160, useNativeDriver: true }).start(() => {
+      setNotice(null);
+      drag.setValue(0);
+    });
+  }, [slide, drag]);
+
+  // Chỉ bắt cử chỉ khi kéo dọc lên rõ ràng → chạm để mở vẫn do Pressable xử lý.
+  // (Hẹn giờ tự ẩn còn chạy cũng không sao: banner đã ẩn, banner mới sẽ huỷ hẹn giờ cũ.)
+  const swipe = useMemo(
+    () =>
+      PanResponder.create({
+        onMoveShouldSetPanResponderCapture: (_e, g) => g.dy < -6 && Math.abs(g.dy) > Math.abs(g.dx),
+        onPanResponderMove: (_e, g) => drag.setValue(Math.min(0, g.dy)),
+        onPanResponderRelease: (_e, g) => {
+          if (g.dy < -30 || g.vy < -0.5) hideNow();
+          else Animated.spring(drag, { toValue: 0, useNativeDriver: true }).start();
+        },
+        onPanResponderTerminate: () => Animated.spring(drag, { toValue: 0, useNativeDriver: true }).start(),
+      }),
+    [drag, hideNow]
+  );
+
+  const dismiss = () => {
+    if (hideTimer.current) clearTimeout(hideTimer.current);
+    hideNow();
+  };
 
   useEffect(() => {
     let active = true;
@@ -54,7 +84,10 @@ export function InAppNotifications({ userId }: { userId: string }) {
       if (hideTimer.current) clearTimeout(hideTimer.current);
       setNotice({ ...n, id: ++counter.current });
       slide.setValue(0);
+      drag.setValue(0);
       Animated.spring(slide, { toValue: 1, useNativeDriver: true, friction: 8 }).start();
+      // Trình đọc màn hình đọc nội dung banner (banner không nhận focus nên không tự được đọc)
+      AccessibilityInfo.announceForAccessibility(`${n.title}: ${n.body}`);
       hideTimer.current = setTimeout(() => {
         Animated.timing(slide, { toValue: 0, duration: 200, useNativeDriver: true }).start(
           () => active && setNotice(null)
@@ -65,11 +98,12 @@ export function InAppNotifications({ userId }: { userId: string }) {
     // Thông báo mới (lời mời kết bạn, cảm xúc, nhắc tên, thêm vào nhóm…)
     const unsubNotifications = subscribeToNotifications(userId, {
       onInsert: async (notificationId) => {
-        const n = await fetchNotificationById(notificationId);
+        const n = await fetchNotificationById(notificationId).catch(() => null);
         if (!n) return;
         const path = pathRef.current;
         if (path === '/notifications') return; // đang xem danh sách rồi
         if (n.type === 'friend_request' && path === '/friends') return;
+        if (n.type === 'nudge' && path === '/camera') return; // đang chụp rồi
         if (n.conversation_id && path === `/chat/${n.conversation_id}`) {
           markNotificationsRead([n.id]); // đang ở đúng cuộc trò chuyện → coi như đã đọc
           return;
@@ -97,13 +131,17 @@ export function InAppNotifications({ userId }: { userId: string }) {
       const path = pathRef.current;
       if (path === `/chat/${conversationId}` || path === '/messages') return;
       try {
-        const [msg, conv] = await Promise.all([
+        const [msg, conv, muted] = await Promise.all([
           fetchMessageById(messageId),
           supabase.from('conversations').select('is_group, name, avatar_url').eq('id', conversationId).maybeSingle(),
+          // muted_until không đọc trực tiếp được → theo danh sách chat (get_conversations); lỗi → coi như không tắt
+          checkConversationMuted(conversationId, userId).catch(() => false),
         ]);
         if (!msg?.sender) return;
         // Tin có nhắc tên mình đã có thông báo riêng → không báo thêm lần nữa
         if (msg.mention_all || msg.mentions?.includes(userId)) return;
+        // Đã tắt thông báo cuộc trò chuyện này (nhắc tên vẫn báo qua thông báo riêng ở trên)
+        if (muted) return;
         const isGroup = !!conv.data?.is_group;
         const preview = previewText({
           last_at: msg.created_at,
@@ -130,24 +168,24 @@ export function InAppNotifications({ userId }: { userId: string }) {
       unsubMessages();
       if (hideTimer.current) clearTimeout(hideTimer.current);
     };
-  }, [userId, slide]);
+  }, [userId, slide, drag]);
 
   if (!notice) return null;
-
-  const dismiss = () => {
-    if (hideTimer.current) clearTimeout(hideTimer.current);
-    Animated.timing(slide, { toValue: 0, duration: 160, useNativeDriver: true }).start(() => setNotice(null));
-  };
 
   return (
     <Animated.View
       pointerEvents="box-none"
+      {...swipe.panHandlers}
       style={[
         styles.wrap,
         {
           top: insets.top + 8,
           opacity: slide,
-          transform: [{ translateY: slide.interpolate({ inputRange: [0, 1], outputRange: [-120, 0] }) }],
+          transform: [
+            {
+              translateY: Animated.add(slide.interpolate({ inputRange: [0, 1], outputRange: [-120, 0] }), drag),
+            },
+          ],
         },
       ]}
     >
@@ -185,7 +223,7 @@ export function InAppNotifications({ userId }: { userId: string }) {
             {notice.body}
           </Text>
         </View>
-        <Pressable hitSlop={10} onPress={dismiss} accessibilityLabel="Ẩn thông báo">
+        <Pressable hitSlop={12} onPress={dismiss} accessibilityRole="button" accessibilityLabel="Ẩn thông báo">
           <Ionicons name="close" size={18} color={colors.textMuted} />
         </Pressable>
       </Pressable>

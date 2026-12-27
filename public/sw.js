@@ -17,28 +17,39 @@ self.addEventListener('push', (event) => {
       body: msg.body || '',
       icon: '/icons/icon-192.png',
       badge: '/icons/icon-192.png',
-      // Cùng cuộc trò chuyện → thay thông báo cũ thay vì xếp chồng
-      tag: data.conversation_id ? 'chat-' + data.conversation_id : undefined,
+      // Cùng cuộc trò chuyện + cùng loại → thay thông báo cũ thay vì xếp chồng
+      // (tin nhắn mới không được che mất lời xin vào nhóm, nhắc tên, tính tiền…)
+      tag: data.conversation_id
+        ? (!data.type || data.type === 'message' ? 'chat' : data.type) + '-' + data.conversation_id
+        : undefined,
       data,
     })
   );
 });
 
+// Bản sao của openActivity (src/lib/push.ts): xét `type` trước `conversation_id`, sửa một bên thì sửa cả bên kia
 function pathFor(data) {
   if (!data) return '/';
-  if (data.conversation_id) return '/chat/' + data.conversation_id;
+  const post = data.post_id ? encodeURIComponent(data.post_id) : '';
   switch (data.type) {
     case 'friend_request':
       return '/friends';
     case 'friend_accepted':
-      return data.actor_id ? '/user/' + data.actor_id : '/friends';
-    case 'reaction':
+      return data.actor_id ? '/user/' + encodeURIComponent(data.actor_id) : '/friends';
     case 'comment':
+      return post ? '/feed?post=' + post + '&comments=1' : '/feed';
+    case 'reaction':
     case 'new_post':
-      return '/feed';
-    default:
-      return '/notifications';
+      return post ? '/feed?post=' + post : '/feed';
+    case 'nudge':
+    case 'reminder':
+      return '/camera';
+    case 'group_join_request':
+      if (data.conversation_id) return '/chat/info/' + encodeURIComponent(data.conversation_id);
+      break;
   }
+  if (data.conversation_id) return '/chat/' + encodeURIComponent(data.conversation_id);
+  return '/notifications';
 }
 
 self.addEventListener('notificationclick', (event) => {

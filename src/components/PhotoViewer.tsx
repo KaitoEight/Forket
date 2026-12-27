@@ -1,6 +1,6 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { useState, type ReactNode } from 'react';
-import { FlatList, Modal, Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
+import { useCallback, useState, type ReactNode } from 'react';
+import { FlatList, Modal, Pressable, StyleSheet, useWindowDimensions, View, type ListViewToken } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -28,12 +28,20 @@ type Props = {
   footer?: (photo: ViewerPhoto) => ReactNode;
 };
 
+// Ảnh đang xem = ảnh hiện quá nửa màn hình (chạy cả trên web, nơi không có sự kiện onMomentumScrollEnd)
+const VIEWABILITY = { itemVisiblePercentThreshold: 60 };
+
 /** Xem ảnh toàn màn hình: vuốt ngang để qua ảnh khác, chụm 2 ngón (hoặc chạm đúp) để phóng to */
 export function PhotoViewer({ photos, index, onClose, title, footer }: Props) {
   const insets = useSafeAreaInsets();
   const { width, height } = useWindowDimensions();
   const [current, setCurrent] = useState(index ?? 0);
   const [openedAt, setOpenedAt] = useState<number | null>(index);
+  // FlatList không cho đổi hàm này giữa chừng → giữ cố định
+  const onViewable = useCallback(({ viewableItems }: { viewableItems: ListViewToken[] }) => {
+    const i = viewableItems[0]?.index;
+    if (i != null) setCurrent(i);
+  }, []);
 
   // Mở ở ảnh khác → nhảy tới ảnh đó
   if (index !== openedAt) {
@@ -41,7 +49,7 @@ export function PhotoViewer({ photos, index, onClose, title, footer }: Props) {
     if (index != null) setCurrent(index);
   }
 
-  const photo = photos[current];
+  const photo = photos[Math.min(current, photos.length - 1)];
 
   return (
     <Modal visible={index != null} transparent animationType="fade" onRequestClose={onClose} statusBarTranslucent>
@@ -55,7 +63,8 @@ export function PhotoViewer({ photos, index, onClose, title, footer }: Props) {
           getItemLayout={(_, i) => ({ length: width, offset: width * i, index: i })}
           keyExtractor={(p) => p.id}
           showsHorizontalScrollIndicator={false}
-          onMomentumScrollEnd={(e) => setCurrent(Math.round(e.nativeEvent.contentOffset.x / width))}
+          viewabilityConfig={VIEWABILITY}
+          onViewableItemsChanged={onViewable}
           renderItem={({ item }) => (
             <View style={{ width, height }}>
               <ZoomableImage uri={item.image_url} contentFit="contain" />
@@ -70,7 +79,7 @@ export function PhotoViewer({ photos, index, onClose, title, footer }: Props) {
               <Text style={styles.counter}>{`${title ? '   ' : ''}${current + 1}/${photos.length}`}</Text>
             ) : null}
           </Text>
-          <Pressable style={styles.close} onPress={onClose} accessibilityLabel="Đóng" hitSlop={8}>
+          <Pressable style={styles.close} onPress={onClose} accessibilityRole="button" accessibilityLabel="Đóng" hitSlop={8}>
             <Ionicons name="close" size={26} color="#fff" />
           </Pressable>
         </View>

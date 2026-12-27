@@ -3,6 +3,10 @@ import { colors } from '@/constants/theme';
 import type { LatLng } from './types';
 
 const MAPLIBRE = 'https://cdnjs.cloudflare.com/ajax/libs/maplibre-gl/5.24.0';
+// Mã kiểm tra (SRI) của đúng bản 5.24.0 trên cdnjs: file bị tráo / sửa trên CDN thì trình duyệt không chạy.
+// Đổi phiên bản MapLibre thì phải lấy mã mới: https://api.cdnjs.com/libraries/maplibre-gl/<bản>?fields=sri
+const MAPLIBRE_JS_SRI = 'sha512-rOFgoUgWaVi69JW1dzBu6PWF9xKW9rxYfY5u2SexFABHhWk0qUWkJoWNz4UuZRMvSXsNZG66+tU5B+HlwWF5kA==';
+const MAPLIBRE_CSS_SRI = 'sha512-KIMsMWIdnoG9OwZa+oaIafmbDonqck1UCmq+/zcUi2aaZ97N9QE6TqpTM+n36EO40HGh64hU/375zxtjx7WTyQ==';
 // OpenFreeMap: bản đồ vector từ dữ liệu OpenStreetMap — miễn phí, KHÔNG cần API key,
 // không giới hạn lượt dùng (https://openfreemap.org)
 const STYLE_URL = 'https://tiles.openfreemap.org/styles/liberty';
@@ -11,8 +15,9 @@ const STYLE_URL = 'https://tiles.openfreemap.org/styles/liberty';
  * Trang HTML chứa bản đồ MapLibre GL. Chạy trong WebView (iOS/Android) hoặc iframe (web).
  *
  * Giao tiếp:
- *  - RN → bản đồ: window.__forket.handle(cmd)  (hoặc postMessage {__forketCmd})
+ *  - RN → bản đồ: window.__forket.handle(cmd)  (hoặc postMessage {__forketCmd} từ trang cha)
  *  - bản đồ → RN: ReactNativeWebView.postMessage / parent.postMessage {__forketMap}
+ *  - Không tải được MapLibre / kiểu bản đồ → gửi {type: 'error'} để RN hiện nút thử lại
  */
 export function buildMapHtml(center: LatLng, zoom: number) {
   return `<!doctype html>
@@ -20,7 +25,7 @@ export function buildMapHtml(center: LatLng, zoom: number) {
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
-<link rel="stylesheet" href="${MAPLIBRE}/maplibre-gl.css" />
+<link rel="stylesheet" href="${MAPLIBRE}/maplibre-gl.css" integrity="${MAPLIBRE_CSS_SRI}" crossorigin="anonymous" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@600;700;800&display=swap" />
 <style>
@@ -89,31 +94,51 @@ export function buildMapHtml(center: LatLng, zoom: number) {
 </head>
 <body>
 <div id="map"></div>
-<script src="${MAPLIBRE}/maplibre-gl.js"></script>
 <script>
-(function () {
-  function send(msg) {
+  function __forketSend(msg) {
     var s = JSON.stringify(msg);
     if (window.ReactNativeWebView) window.ReactNativeWebView.postMessage(s);
     else if (window.parent !== window) window.parent.postMessage({ __forketMap: s }, '*');
   }
+  var __forketFailed = false;
+  function __forketFail() {
+    if (__forketFailed) return;
+    __forketFailed = true;
+    __forketSend({ type: 'error' });
+  }
+</script>
+<script src="${MAPLIBRE}/maplibre-gl.js" integrity="${MAPLIBRE_JS_SRI}" crossorigin="anonymous" onerror="__forketFail()"></script>
+<script>
+(function () {
+  var send = __forketSend;
+  if (typeof maplibregl === 'undefined') return __forketFail();
   function esc(v) {
     return String(v).replace(/[&<>"']/g, function (c) {
       return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
     });
   }
 
-  var map = new maplibregl.Map({
-    container: 'map',
-    style: '${STYLE_URL}',
-    center: [${center.longitude}, ${center.latitude}],
-    zoom: ${zoom},
-    attributionControl: { compact: true },
-    dragRotate: false,
-    pitchWithRotate: false,
-    touchPitch: false
-  });
+  var map;
+  try {
+    map = new maplibregl.Map({
+      container: 'map',
+      style: '${STYLE_URL}',
+      center: [${center.longitude}, ${center.latitude}],
+      zoom: ${zoom},
+      attributionControl: { compact: true },
+      dragRotate: false,
+      pitchWithRotate: false,
+      touchPitch: false
+    });
+  } catch (e) {
+    // Máy không có WebGL…
+    return __forketFail();
+  }
   map.touchZoomRotate.disableRotation();
+  // Lỗi trước khi tải xong kiểu bản đồ = không có bản đồ để xem (mất mạng…). Lỗi lẻ tẻ sau đó (1 ô bản đồ) thì bỏ qua.
+  var styleLoaded = false;
+  map.on('styledata', function () { styleLoaded = true; });
+  map.on('error', function () { if (!styleLoaded) __forketFail(); });
 
   var markers = {};      // id -> { marker, el, p, key }
   var selectedId = null;
@@ -124,6 +149,10 @@ export function buildMapHtml(center: LatLng, zoom: number) {
   // và trôi khi zoom. Mọi thứ hiển thị nằm trong lớp con .fm.
   function render(el, p, sel) {
     el.style.zIndex = sel ? 1000 : Math.min(p.post_count + Math.round((p.avg_rating || 0) * 10), 999);
+    // Trình đọc màn hình: đọc tên quán (+ điểm) thay vì "Map marker"
+    el.setAttribute('role', 'button');
+    el.setAttribute('aria-label', p.avg_rating != null ? p.name + ', ' + Number(p.avg_rating).toFixed(1) + ' sao' : p.name);
+    if (sel) el.setAttribute('aria-pressed', 'true'); else el.removeAttribute('aria-pressed');
     var inner = p.cover_url ? '<img src="' + esc(p.cover_url) + '" />' : '🍜';
     var count = p.post_count > 1
       ? '<span class="fm-count">' + (p.post_count > 99 ? '99+' : p.post_count) + '</span>'
@@ -146,12 +175,17 @@ export function buildMapHtml(center: LatLng, zoom: number) {
       var e = markers[p.id];
       if (!e) {
         var el = document.createElement('div');
+        el.tabIndex = 0;
         render(el, p, p.id === selectedId);
         el.addEventListener('click', function (ev) {
           ev.stopPropagation();
           var cur = markers[p.id];
           if (cur && cur.group && cur.group.length > 1) return zoomIntoGroup(cur.group);
           send({ type: 'select', id: p.id });
+        });
+        // Bàn phím (web): Enter / Space = bấm
+        el.addEventListener('keydown', function (ev) {
+          if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); el.click(); }
         });
         var marker = new maplibregl.Marker({ element: el, anchor: 'center' })
           .setLngLat([p.lng, p.lat])
@@ -255,32 +289,65 @@ export function buildMapHtml(center: LatLng, zoom: number) {
     });
   }
 
+  // Đặt ngay góc nhìn (khôi phục lần trước), không bay
+  function jump(lat, lng, zoom) {
+    map.jumpTo({ center: [lng, lat], zoom: zoom });
+  }
+
+  // Căn cho vừa mọi điểm [lng, lat]. Không dùng padding của flyTo vì MapLibre giữ luôn padding đó cho các lần sau.
+  function fitPoints(points, padding, maxZoom) {
+    if (!points || !points.length) return;
+    var pad = { top: padding.top, bottom: padding.bottom, left: padding.left, right: padding.right };
+    if (points.length === 1) {
+      return map.flyTo({
+        center: points[0],
+        zoom: Math.max(map.getZoom(), Math.min(maxZoom, 15)),
+        offset: [(pad.left - pad.right) / 2, (pad.top - pad.bottom) / 2],
+        duration: 600,
+        essential: true
+      });
+    }
+    // Khoảng chừa lớn hơn khung bản đồ thì MapLibre không căn được → thu nhỏ lại cho vừa
+    var c = map.getContainer();
+    var w = c.clientWidth, h = c.clientHeight;
+    var sv = pad.top + pad.bottom, sh = pad.left + pad.right;
+    if (sv > h * 0.7) { pad.top = pad.top * (h * 0.7) / sv; pad.bottom = pad.bottom * (h * 0.7) / sv; }
+    if (sh > w * 0.7) { pad.left = pad.left * (w * 0.7) / sh; pad.right = pad.right * (w * 0.7) / sh; }
+    var b = new maplibregl.LngLatBounds(points[0], points[0]);
+    points.forEach(function (p) { b.extend(p); });
+    map.fitBounds(b, { padding: pad, maxZoom: maxZoom, duration: 700, essential: true });
+  }
+
   function setUser(lat, lng) {
     if (!userMarker) {
       var el = document.createElement('div');
       el.className = 'me';
+      el.setAttribute('role', 'img');
+      el.setAttribute('aria-label', 'Vị trí của bạn');
       userMarker = new maplibregl.Marker({ element: el, anchor: 'center' }).setLngLat([lng, lat]).addTo(map);
     } else {
       userMarker.setLngLat([lng, lat]);
     }
   }
 
-  function emitViewport() {
+  // user = người dùng tự kéo / zoom (sự kiện có originalEvent), không phải do app gọi flyTo
+  function emitViewport(user) {
     var b = map.getBounds();
     send({
       type: 'viewport',
       minLat: b.getSouth(), minLng: b.getWest(),
       maxLat: b.getNorth(), maxLng: b.getEast(),
-      zoom: map.getZoom()
+      zoom: map.getZoom(),
+      user: !!user
     });
   }
 
   map.on('click', function (e) {
     var t = e.originalEvent && e.originalEvent.target;
-    if (t && t.closest && t.closest('.fm')) return; // chạm vào marker, không phải nền
+    if (t && t.closest && t.closest('.maplibregl-marker')) return; // chạm vào marker, không phải nền
     send({ type: 'select', id: null });
   });
-  map.on('moveend', emitViewport);
+  map.on('moveend', function (e) { emitViewport(e && e.originalEvent); });
   map.on('zoom', applyLevel);
   map.on('zoomend', recluster);
   map.on('load', function () {
@@ -300,11 +367,15 @@ export function buildMapHtml(center: LatLng, zoom: number) {
         case 'places': return setPlaces(cmd.places);
         case 'selected': return setSelected(cmd.id);
         case 'focus': return focus(cmd.lat, cmd.lng, cmd.zoom, cmd.offsetY);
+        case 'jump': return jump(cmd.lat, cmd.lng, cmd.zoom);
+        case 'fit': return fitPoints(cmd.points, cmd.padding, cmd.maxZoom);
         case 'user': return setUser(cmd.lat, cmd.lng);
       }
     }
   };
+  // Web: chỉ nhận lệnh từ trang app chứa iframe này
   window.addEventListener('message', function (e) {
+    if (e.source !== window.parent || window.parent === window) return;
     if (e.data && e.data.__forketCmd) window.__forket.handle(e.data.__forketCmd);
   });
 

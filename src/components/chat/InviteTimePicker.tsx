@@ -22,6 +22,14 @@ function atSlot(dayOffset: number, h: number, m: number) {
   return d;
 }
 
+/** Đổi sang ngày `dayOffset` mà vẫn giữ giờ đã chọn; giờ đó đã qua → mốc gần nhất còn tới, hết mốc → null */
+function keepTimeOnDay(dayOffset: number, value: Date) {
+  const now = Date.now();
+  const same = atSlot(dayOffset, value.getHours(), value.getMinutes());
+  if (same.getTime() > now) return same;
+  return SLOTS.map(({ h, m }) => atSlot(dayOffset, h, m)).find((s) => s.getTime() > now) ?? null;
+}
+
 type Props = {
   value: Date | null;
   onChange: (value: Date | null) => void;
@@ -30,20 +38,28 @@ type Props = {
 /** Chọn giờ hẹn cho lời rủ: ngày (hôm nay / mai / kia) + mốc giờ cách nhau 30 phút. Mặc định: không hẹn giờ. */
 export function InviteTimePicker({ value, onChange }: Props) {
   const [day, setDay] = useState(0);
+  // Đã bấm chọn ngày (chưa chọn giờ) → vẫn tô ngày đó
+  const [dayPicked, setDayPicked] = useState(false);
   const [now] = useState(() => Date.now());
 
   const pickDay = (d: number) => {
     setDay(d);
-    // Đổi ngày thì giữ nguyên giờ đã chọn (nếu có)
-    if (value) onChange(atSlot(d, value.getHours(), value.getMinutes()));
+    setDayPicked(true);
+    // Đổi ngày thì giữ nguyên giờ đã chọn (VD: về "Hôm nay" mà giờ đó đã qua → mốc gần nhất còn tới)
+    if (value) onChange(keepTimeOnDay(d, value));
+  };
+
+  const noTime = () => {
+    setDayPicked(false);
+    onChange(null);
   };
 
   return (
     <View style={styles.wrap}>
       <View style={styles.dayRow}>
-        <Chip label="Không hẹn giờ" selected={!value} onPress={() => onChange(null)} />
+        <Chip label="Không hẹn giờ" selected={!value && !dayPicked} onPress={noTime} />
         {DAY_LABELS.map((label, i) => (
-          <Chip key={label} label={label} selected={!!value && day === i} onPress={() => pickDay(i)} />
+          <Chip key={label} label={label} selected={(!!value || dayPicked) && day === i} onPress={() => pickDay(i)} />
         ))}
       </View>
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.slots}>

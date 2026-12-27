@@ -12,13 +12,15 @@ const isWeb = Platform.OS === 'web';
 
 if (!isWeb) {
   // App đang mở → đã có banner trong app (InAppNotifications) nên không hiện thêm banner của hệ điều hành.
-  // Riêng lời nhắc giờ hẹn (đặt trên máy) vẫn hiện.
+  // Vẫn hiện: lời nhắc đặt trên máy (giờ hẹn, check-in, giữ chuỗi) và bạn bè nhắc đăng món
+  // (chỉ gửi qua push, không có thông báo trong app).
   Notifications.setNotificationHandler({
     handleNotification: async (n) => {
-      const local = n.request.content.data?.local === true;
+      const data = n.request.content.data;
+      const show = data?.local === true || data?.kind === 'reminder' || data?.type === 'nudge';
       return {
-        shouldShowBanner: local,
-        shouldShowList: local,
+        shouldShowBanner: show,
+        shouldShowList: show,
         shouldPlaySound: false,
         shouldSetBadge: false,
       };
@@ -72,7 +74,6 @@ export async function registerForPush(ask = false) {
   }
 }
 
-/** Đăng xuất → máy này không nhận push của tài khoản cũ nữa (gọi TRƯỚC khi đăng xuất) */
 /** Hỏi quyền thông báo vào lúc có lý do rõ ràng (đã có quyền / đã từ chối thì không làm phiền) */
 export function askPushAtGoodMoment() {
   // Web: trình duyệt chỉ cho hỏi trong cú bấm → dùng nút "Bật thông báo" ở màn Thông báo
@@ -80,11 +81,52 @@ export function askPushAtGoodMoment() {
   registerForPush(true);
 }
 
+/**
+ * Quyền thông báo đẩy trên điện thoại:
+ * granted = đã bật · ask = còn hỏi được · settings = đã từ chối hẳn (phải mở Cài đặt) · unsupported = web / máy ảo / Expo Go Android
+ */
+export type PushPermission = 'granted' | 'ask' | 'settings' | 'unsupported';
+
+export async function nativePushPermission(): Promise<PushPermission> {
+  if (!pushSupported()) return 'unsupported';
+  try {
+    const p = await Notifications.getPermissionsAsync();
+    if (p.status === 'granted') return 'granted';
+    return p.canAskAgain ? 'ask' : 'settings';
+  } catch {
+    return 'unsupported';
+  }
+}
+
+// ---------- Số trên icon app ----------
+
+let lastBadge: number | null = null;
+
+/**
+ * Số trên icon app = thông báo chưa đọc + tin nhắn chưa đọc. Chỉ trên điện thoại.
+ * iOS cần quyền thông báo (chưa cho phép thì hệ điều hành tự bỏ qua; không hỏi quyền ở đây).
+ */
+export async function setAppBadge(count: number) {
+  if (isWeb) return;
+  const n = Math.max(0, Math.floor(count) || 0);
+  if (n === lastBadge) return;
+  lastBadge = n;
+  try {
+    // Chưa có quyền / launcher không hỗ trợ → false; quên số đã đặt để lần sau thử lại
+    const ok = await Notifications.setBadgeCountAsync(n);
+    if (!ok) lastBadge = null;
+  } catch {
+    lastBadge = null;
+  }
+}
+
+/** Đăng xuất → máy này không nhận push của tài khoản cũ nữa (gọi TRƯỚC khi đăng xuất) */
 export async function unregisterPush() {
   if (isWeb) {
     await unregisterWebPush();
     return;
   }
+  await setAppBadge(0);
   const token = currentToken;
   currentToken = null;
   if (!token) return;
@@ -95,35 +137,63 @@ export async function unregisterPush() {
   }
 }
 
-type PushData = {
+export type ActivityTarget = {
   type?: string;
   conversation_id?: string | null;
   post_id?: string | null;
   actor_id?: string | null;
 };
 
-/** Bấm vào push (hoặc lời nhắc giờ hẹn) → mở đúng màn */
-export function openFromPush(data: PushData | undefined) {
-  if (!data) return;
-  if (data.conversation_id) {
-    router.push({ pathname: '/chat/[id]', params: { id: data.conversation_id } });
-    return;
-  }
+/**
+ * Bảng chuyển màn dùng chung cho push, banner trong app và danh sách thông báo.
+ * Xét `type` trước `conversation_id`: xin vào nhóm cũng có conversation_id nhưng phải mở màn duyệt.
+ * (public/sw.js có bản sao cho Web Push, sửa ở đây thì sửa cả ở đó.)
+ */
+export function openActivity(data: ActivityTarget) {
   switch (data.type) {
     case 'friend_request':
       router.push('/friends');
       return;
     case 'friend_accepted':
       if (data.actor_id) router.push({ pathname: '/user/[id]', params: { id: data.actor_id } });
+      else router.push('/friends');
+      return;
+    case 'comment':
+      // Bảng tin cuộn tới ảnh rồi mở luôn bảng bình luận, sau đó tự xoá 2 tham số
+      if (data.post_id) router.navigate({ pathname: '/feed', params: { post: data.post_id, comments: '1' } });
+      else router.navigate('/feed');
       return;
     case 'reaction':
-    case 'comment':
     case 'new_post':
-      router.navigate('/feed');
+      // Bảng tin tự tải + cuộn tới đúng ảnh rồi xoá tham số `post`
+      if (data.post_id) router.navigate({ pathname: '/feed', params: { post: data.post_id } });
+      else router.navigate('/feed');
       return;
-    default:
-      router.push('/notifications');
+    case 'nudge':
+    case 'reminder':
+      // Bạn bè nhắc / lời nhắc check-in hằng ngày → mở camera
+      router.push('/camera');
+      return;
+    case 'group_join_request':
+      if (data.conversation_id) {
+        router.push({ pathname: '/chat/info/[id]', params: { id: data.conversation_id } });
+        return;
+      }
+      break;
   }
+  // Thêm vào nhóm, nhắc tên, tính tiền, tin nhắn, lời nhắc giờ hẹn…
+  if (data.conversation_id) {
+    router.push({ pathname: '/chat/[id]', params: { id: data.conversation_id } });
+    return;
+  }
+  // Loại mới mà bản app này chưa biết → danh sách thông báo (đang ở đó thì không mở thêm)
+  router.navigate('/notifications');
+}
+
+/** Bấm vào push (hoặc lời nhắc giờ hẹn) → mở đúng màn */
+export function openFromPush(data: ActivityTarget | undefined) {
+  if (!data) return;
+  openActivity(data);
 }
 
 // ---------- Lời nhắc giờ hẹn "Rủ đi" (đặt trên máy, không cần server) ----------

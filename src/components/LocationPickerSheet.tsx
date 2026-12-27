@@ -14,6 +14,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Text, TextInput } from '@/components/AppText';
 import { colors, radius } from '@/constants/theme';
 import {
+  friendlyError,
   searchAddress,
   searchPlaces,
   type AddressSuggestion,
@@ -39,7 +40,8 @@ export function LocationPickerSheet({ visible, onClose, current, onUseGps, onPic
   const insets = useSafeAreaInsets();
   const [query, setQuery] = useState('');
   const [places, setPlaces] = useState<MapPlace[]>([]);
-  const [addresses, setAddresses] = useState<AddressSuggestion[]>([]);
+  // Kết quả địa chỉ kèm từ khoá đã tìm (gõ tiếp thì ẩn kết quả cũ)
+  const [addresses, setAddresses] = useState<{ q: string; list: AddressSuggestion[] } | null>(null);
   const [searchingPlaces, setSearchingPlaces] = useState(false);
   const [searchingAddress, setSearchingAddress] = useState(false);
   const [applying, setApplying] = useState<string | null>(null);
@@ -47,7 +49,7 @@ export function LocationPickerSheet({ visible, onClose, current, onUseGps, onPic
 
   const q = query.trim();
 
-  // Quán đã lưu: tìm nhanh (300ms). Địa chỉ: chờ lâu hơn để không vượt giới hạn ~1 lượt/giây của OpenStreetMap
+  // Quán đã lưu trên Forket: tìm ngay khi ngừng gõ 300ms
   useEffect(() => {
     if (!visible || !q) return;
     let cancelled = false;
@@ -64,21 +66,16 @@ export function LocationPickerSheet({ visible, onClose, current, onUseGps, onPic
     };
   }, [q, visible, current]);
 
-  useEffect(() => {
-    if (!visible || q.length < 3) return;
-    let cancelled = false;
-    const t = setTimeout(() => {
-      setSearchingAddress(true);
-      searchAddress(q, current)
-        .then((list) => !cancelled && setAddresses(list))
-        .catch(() => !cancelled && setAddresses([]))
-        .finally(() => !cancelled && setSearchingAddress(false));
-    }, 800);
-    return () => {
-      cancelled = true;
-      clearTimeout(t);
-    };
-  }, [q, visible, current]);
+  // Địa chỉ (OpenStreetMap): chỉ tìm khi bấm Tìm trên bàn phím / dòng "Tìm địa chỉ", không tìm theo từng chữ gõ
+  const findAddress = () => {
+    const text = q;
+    if (text.length < 3 || searchingAddress || addresses?.q === text) return;
+    setSearchingAddress(true);
+    searchAddress(text, current)
+      .then((list) => setAddresses({ q: text, list }))
+      .catch(() => setAddresses({ q: text, list: [] }))
+      .finally(() => setSearchingAddress(false));
+  };
 
   const run = async (key: string, action: () => Promise<void>) => {
     setApplying(key);
@@ -87,10 +84,10 @@ export function LocationPickerSheet({ visible, onClose, current, onUseGps, onPic
       await action();
       setQuery('');
       setPlaces([]);
-      setAddresses([]);
+      setAddresses(null);
       onClose();
-    } catch (e: any) {
-      setError(e?.message ?? String(e));
+    } catch (e) {
+      setError(friendlyError(e) ?? 'Không dùng được vị trí này');
     } finally {
       setApplying(null);
     }
@@ -99,13 +96,14 @@ export function LocationPickerSheet({ visible, onClose, current, onUseGps, onPic
   const close = () => {
     setQuery('');
     setPlaces([]);
-    setAddresses([]);
+    setAddresses(null);
     setError(null);
     onClose();
   };
 
   const showPlaces = q.length > 0 ? places : [];
-  const showAddresses = q.length >= 3 ? addresses : [];
+  const addressDone = q.length >= 3 && addresses?.q === q;
+  const showAddresses = addressDone && addresses ? addresses.list : [];
   const searching = searchingPlaces || searchingAddress;
 
   return (
@@ -122,7 +120,8 @@ export function LocationPickerSheet({ visible, onClose, current, onUseGps, onPic
               style={styles.searchInput}
               value={query}
               onChangeText={setQuery}
-              placeholder="Tìm quán đã lưu hoặc nhập địa chỉ…"
+              onSubmitEditing={findAddress}
+              placeholder="Tìm quán hoặc địa chỉ"
               placeholderTextColor={colors.textMuted}
               autoCorrect={false}
               returnKeyType="search"
@@ -175,6 +174,16 @@ export function LocationPickerSheet({ visible, onClose, current, onUseGps, onPic
               />
             ))}
 
+            {q.length >= 3 && !addressDone && (
+              <Row
+                icon="search"
+                iconTint={colors.brown}
+                title={`Tìm địa chỉ “${q}”`}
+                busy={searchingAddress}
+                onPress={findAddress}
+              />
+            )}
+
             {showAddresses.length > 0 && <Text style={styles.section}>Địa chỉ</Text>}
             {showAddresses.map((a) => (
               <Row
@@ -192,15 +201,8 @@ export function LocationPickerSheet({ visible, onClose, current, onUseGps, onPic
               />
             ))}
 
-            {q.length >= 3 && !searching && showPlaces.length === 0 && showAddresses.length === 0 && (
-              <Text style={styles.empty}>
-                Không tìm thấy “{q}”. Thử thêm số nhà, tên đường hoặc quận/huyện để rõ hơn.
-              </Text>
-            )}
-            {q.length === 0 && (
-              <Text style={styles.hint}>
-                Gõ tên quán đã có trên Forket, hoặc địa chỉ (vd: 12 Nguyễn Huệ, Quận 1) để ghim đúng chỗ thay vì dùng GPS.
-              </Text>
+            {addressDone && !searching && showPlaces.length === 0 && showAddresses.length === 0 && (
+              <Text style={styles.empty}>Không tìm thấy “{q}”</Text>
             )}
           </ScrollView>
         </View>
@@ -231,6 +233,9 @@ function Row({
       style={({ pressed }) => [styles.row, active && styles.rowActive, pressed && onPress && styles.rowPressed]}
       onPress={onPress}
       disabled={!onPress || busy}
+      accessibilityRole={onPress ? 'button' : undefined}
+      accessibilityLabel={sub ? `${title}, ${sub}` : title}
+      accessibilityState={{ selected: !!active, busy: !!busy, disabled: !onPress || !!busy }}
     >
       <View style={[styles.rowIcon, { backgroundColor: `${iconTint}22` }]}>
         <Ionicons name={icon} size={18} color={iconTint} />
@@ -300,5 +305,4 @@ const styles = StyleSheet.create({
   rowSub: { color: colors.textMuted, fontSize: 12, lineHeight: 16, marginTop: 1 },
   error: { color: colors.danger, fontSize: 14, marginBottom: 6 },
   empty: { color: colors.textMuted, fontSize: 14, textAlign: 'center', paddingVertical: 20, lineHeight: 20 },
-  hint: { color: colors.textMuted, fontSize: 13, lineHeight: 19, paddingVertical: 14, paddingHorizontal: 4 },
 });

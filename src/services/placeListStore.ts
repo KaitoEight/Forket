@@ -13,6 +13,8 @@ export function createPlaceListStore(opts: { table: string; label: string; sqlFi
 
   let ids: ReadonlySet<string> = new Set();
   let loaded = false;
+  // Tăng mỗi lần clear() (đăng xuất / đổi tài khoản) → lượt load() của tài khoản cũ về muộn thì bỏ
+  let generation = 0;
   const listeners = new Set<() => void>();
 
   const setIds = (next: Set<string>) => {
@@ -42,8 +44,10 @@ export function createPlaceListStore(opts: { table: string; label: string; sqlFi
 
     /** Nạp từ server (gọi khi đăng nhập). Chưa chạy SQL → danh sách rỗng, không báo lỗi. */
     async load() {
+      const gen = generation;
       const me = await requireUserId();
       const { data, error } = await supabase.from(opts.table).select('place_id').eq('user_id', me);
+      if (gen !== generation) return;
       if (error) {
         console.warn(`Chưa tải được "${opts.label}":`, error.message);
         return;
@@ -53,6 +57,7 @@ export function createPlaceListStore(opts: { table: string; label: string; sqlFi
     },
 
     clear() {
+      generation += 1;
       loaded = false;
       setIds(new Set());
     },

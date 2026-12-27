@@ -19,24 +19,39 @@ let nextId = 0;
 let queue: Dialog[] = [];
 let notify: ((d: Dialog | null) => void) | null = null;
 
+/** iOS: tối đa chừng này nút (kể cả nút Đóng) thì dùng Alert gốc */
+const IOS_NATIVE_MAX_BUTTONS = 3;
+
 /**
  * Thay cho Alert.alert, cùng cách gọi.
  * - Có ≥ 2 nút (menu, xác nhận) → bảng chọn tự vẽ: có màu, icon, luôn có nút Đóng, bấm ra ngoài để tắt.
  *   (Alert gốc của Android chỉ hiện tối đa 3 nút và không bấm ra ngoài để tắt được; trên web thì không hiện gì.)
  * - Thông báo đơn giản trên điện thoại → Alert gốc (không bị chồng lên các popup khác đang mở).
+ * - iOS, tối đa 3 nút (kể cả Đóng) → Alert gốc: iOS không mở được Modal mới khi một Modal khác (bottom sheet)
+ *   đang hiện, nên bảng tự vẽ gọi từ trong sheet sẽ không hiện ra. Alert gốc luôn nổi lên trên cùng.
+ *   Menu dài hơn vẫn dùng bảng tự vẽ (nên gọi sau khi sheet đã đóng).
  */
 export function appAlert(title: string, message?: string, buttons?: AppAlertButton[]) {
   const list = buttons?.length ? buttons : [{ text: 'OK' }];
   if (Platform.OS !== 'web' && list.length < 2) {
-    Alert.alert(title, message, list);
+    Alert.alert(title, message, list.map(toNative));
     return;
   }
   // Chỉ 1 nút "OK" không làm gì → chính nó là nút đóng (tránh 2 nút OK + Đóng)
   const single = list.length === 1 && !list[0].onPress ? [{ ...list[0], style: 'cancel' as const }] : list;
   // Luôn có cách đóng
   const withCancel = single.some((b) => b.style === 'cancel') ? single : [...single, { text: 'Đóng', style: 'cancel' as const }];
+  if (Platform.OS === 'ios' && withCancel.length <= IOS_NATIVE_MAX_BUTTONS) {
+    Alert.alert(title, message, withCancel.map(toNative));
+    return;
+  }
   queue.push({ id: ++nextId, title, message, buttons: withCancel });
   if (queue.length === 1) notify?.(queue[0]);
+}
+
+/** Bỏ các trường chỉ bảng tự vẽ dùng (icon) */
+function toNative({ icon: _icon, ...button }: AppAlertButton): AlertButton {
+  return button;
 }
 
 function closeCurrent() {
@@ -96,10 +111,17 @@ export function AlertHost() {
       onRequestClose={() => press(cancel)}
       onDismiss={runPending}
     >
-      <Pressable style={styles.backdrop} onPress={() => press(cancel)} accessibilityLabel="Đóng">
-        <Pressable style={[styles.sheet, { paddingBottom: insets.bottom + 16 }]} onPress={() => {}}>
+      {/* 2 lớp bấm này không là phần tử trợ năng (nếu là thì VoiceOver / TalkBack không vào được các nút bên trong) */}
+      <Pressable style={styles.backdrop} onPress={() => press(cancel)} accessible={false}>
+        <Pressable
+          style={[styles.sheet, { paddingBottom: insets.bottom + 16 }]}
+          onPress={() => {}}
+          accessible={false}
+          accessibilityViewIsModal
+          onAccessibilityEscape={() => press(cancel)}
+        >
           <View style={styles.handle} />
-          <Text style={styles.title} numberOfLines={2}>
+          <Text style={styles.title} numberOfLines={2} accessibilityRole="header">
             {shown.title}
           </Text>
           {!!shown.message && <Text style={styles.message}>{shown.message}</Text>}
@@ -112,6 +134,8 @@ export function AlertHost() {
                   key={`${shown.id}-${i}`}
                   style={({ pressed }) => [styles.action, danger ? styles.actionDanger : styles.actionDefault, pressed && styles.pressed]}
                   onPress={() => press(b)}
+                  accessibilityRole="button"
+                  accessibilityLabel={b.text ?? 'OK'}
                 >
                   {b.icon && (
                     <View style={[styles.iconWrap, danger ? styles.iconDanger : styles.iconDefault]}>
@@ -130,6 +154,7 @@ export function AlertHost() {
           <Pressable
             style={({ pressed }) => [styles.cancel, actions.length === 0 && styles.cancelPrimary, pressed && styles.pressed]}
             onPress={() => press(cancel)}
+            accessibilityRole="button"
           >
             <Text style={[styles.cancelText, actions.length === 0 && styles.cancelTextPrimary]}>
               {cancel?.text ?? 'Đóng'}

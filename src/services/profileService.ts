@@ -1,7 +1,8 @@
 import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
 
 import { WEB_URL } from '../constants/app';
-import { requireUserId, type MyProfile } from '../lib/auth';
+import { friendlyAuthError, requireUserId, signOut, type MyProfile } from '../lib/auth';
+import { forgetLastAccount } from '../lib/lastAccount';
 import { cleanText } from '../lib/profanity';
 import { setupError } from '../lib/setupError';
 import { supabase } from '../lib/supabase';
@@ -9,8 +10,11 @@ import { readBytes, storagePathFromUrl } from './postService';
 
 export type MyPost = {
   id: string;
+  /** Bài video: đây là ảnh bìa */
   image_url: string;
   thumb_url: string | null;
+  /** Bài video (Premium); server chưa có cột → không có */
+  video_url?: string | null;
   caption: string | null;
   created_at: string;
   dish?: string | null;
@@ -28,26 +32,29 @@ export type MyReview = {
   place: { id: string; name: string; lat: number; lng: number } | null;
 };
 
-export async function fetchMyPosts(limit = 90): Promise<MyPost[]> {
+/** Ảnh check-in của tôi, mới nhất trước. `before` = created_at của ảnh cũ nhất đã có → trang kế tiếp. */
+export async function fetchMyPosts(limit = 90, before?: string | null): Promise<MyPost[]> {
   const me = await requireUserId();
-  return fetchPostsOf(me, limit);
+  return fetchPostsOf(me, limit, before);
 }
 
-/** Ảnh check-in của 1 người (RLS tự lọc: chỉ thấy khi là bạn bè và họ đang chia sẻ) */
-export async function fetchPostsOf(userId: string, limit = 90): Promise<MyPost[]> {
-  const query = (fields: string) =>
-    supabase
-      .from('posts')
-      .select(fields)
-      .eq('created_by', userId)
-      .order('created_at', { ascending: false })
-      .limit(limit);
-  let { data, error } = await query(
-    'id, image_url, thumb_url, caption, created_at, dish, price, place:places(id, name, lat, lng)'
-  );
-  // Chưa chạy SQL món + giá → bỏ 2 cột đó
+const MY_POST_FIELDS = 'id, image_url, thumb_url, video_url, caption, created_at, dish, price, place:places(id, name, lat, lng)';
+
+/**
+ * Ảnh check-in của 1 người, mới nhất trước (RLS tự lọc: chỉ thấy khi là bạn bè và họ đang chia sẻ).
+ * `before` = created_at của ảnh cũ nhất đã có → tải trang kế tiếp.
+ */
+export async function fetchPostsOf(userId: string, limit = 90, before?: string | null): Promise<MyPost[]> {
+  const query = (fields: string) => {
+    let q = supabase.from('posts').select(fields).eq('created_by', userId);
+    if (before) q = q.lt('created_at', before);
+    return q.order('created_at', { ascending: false }).limit(limit);
+  };
+  let { data, error } = await query(MY_POST_FIELDS);
+  // Chưa chạy SQL Premium (video_url) → bỏ cột đó; vẫn lỗi (chưa có món + giá) → bỏ thêm 2 cột đó
+  if (error?.code === '42703') ({ data, error } = await query(MY_POST_FIELDS.replace(' video_url,', '')));
   if (error?.code === '42703') {
-    ({ data, error } = await query('id, image_url, thumb_url, caption, created_at, place:places(id, name, lat, lng)'));
+    ({ data, error } = await query(MY_POST_FIELDS.replace(' video_url,', '').replace(' dish, price,', '')));
   }
   if (error) throw error;
   return (data ?? []) as unknown as MyPost[];
@@ -167,16 +174,40 @@ export async function uploadSquareImage(image: { uri: string; width: number; hei
   return supabase.storage.from('photos').getPublicUrl(path).data.publicUrl;
 }
 
+/** Ảnh đại diện đang dùng (để xoá file cũ sau khi đổi / gỡ) */
+async function currentAvatar(me: string) {
+  const { data } = await supabase.from('profiles').select('avatar_url').eq('id', me).maybeSingle();
+  return (data as { avatar_url?: string | null } | null)?.avatar_url ?? null;
+}
+
+/** Xoá file ảnh đại diện cũ (chỉ file trong thư mục của tôi) → link cũ không mở được nữa */
+async function removeAvatarFile(me: string, url: string | null) {
+  const path = url ? storagePathFromUrl(url) : null;
+  if (!path || !path.startsWith(`avatars/${me}/`)) return;
+  const { error } = await supabase.storage.from('photos').remove([path]);
+  if (error) console.warn('Không xoá được ảnh đại diện cũ:', error.message);
+}
+
 /** Đổi ảnh đại diện của tôi */
 export async function uploadAvatar(image: { uri: string; width: number; height: number }) {
   const me = await requireUserId();
+  const old = await currentAvatar(me);
   const url = await uploadSquareImage(image, `avatars/${me}/${Date.now()}.jpg`);
-  await updateMyProfile({ avatar_url: url });
+  try {
+    await updateMyProfile({ avatar_url: url });
+  } catch (e) {
+    await removeAvatarFile(me, url);
+    throw e;
+  }
+  await removeAvatarFile(me, old);
   return url;
 }
 
 export async function removeAvatar() {
+  const me = await requireUserId();
+  const old = await currentAvatar(me);
   await updateMyProfile({ avatar_url: null });
+  await removeAvatarFile(me, old);
 }
 
 export async function resetFriendCode(): Promise<string> {
@@ -188,65 +219,112 @@ export async function resetFriendCode(): Promise<string> {
 export async function changePassword(newPassword: string) {
   if (newPassword.length < 6) throw new Error('Mật khẩu mới cần ít nhất 6 ký tự.');
   const { error } = await supabase.auth.updateUser({ password: newPassword });
-  if (error) {
-    if (error.message.includes('different from the old')) throw new Error('Mật khẩu mới phải khác mật khẩu cũ.');
-    throw new Error(error.message);
+  if (error) throw friendlyAuthError(error);
+}
+
+// ---------- Xoá tài khoản ----------
+
+const PAGE = 1000;
+
+/** Mọi file trong 1 thư mục của tôi (RLS chỉ cho liệt kê file do chính mình upload), đọc hết từng trang */
+async function listMyFolder(bucket: string, folder: string): Promise<string[]> {
+  const out: string[] = [];
+  for (let offset = 0; ; ) {
+    const { data, error } = await supabase.storage.from(bucket).list(folder, { limit: PAGE, offset });
+    if (error) {
+      // Bucket chưa có (chưa chạy migration Premium) → không có file nào
+      if (/not found/i.test(error.message)) return out;
+      throw error;
+    }
+    if (!data?.length) return out;
+    // id null = thư mục con (app không tạo thư mục con trong các thư mục này)
+    for (const f of data) if (f.id) out.push(`${folder}/${f.name}`);
+    offset += data.length;
   }
+}
+
+/** Link ảnh của các dòng do tôi tạo, đọc hết từng trang (PostgREST trả tối đa ~1000 dòng mỗi lần) */
+async function myImageUrls(table: 'posts' | 'messages', ownerColumn: string, me: string): Promise<string[]> {
+  const out: string[] = [];
+  for (let from = 0; ; ) {
+    const { data, error } = await supabase
+      .from(table)
+      .select('id, image_url')
+      .eq(ownerColumn, me)
+      .not('image_url', 'is', null)
+      .order('id')
+      .range(from, from + PAGE - 1);
+    if (error) throw error;
+    if (!data?.length) return out;
+    for (const r of data as { image_url: string | null }[]) if (r.image_url) out.push(r.image_url);
+    from += data.length;
+  }
+}
+
+/** Danh sách file của tôi: ảnh check-in + thumbnail, ảnh chat, ảnh đại diện (cả ảnh cũ), video */
+async function collectMyFiles(me: string) {
+  const [posts, messages, own, thumbs, avatars, chat, videos] = await Promise.all([
+    myImageUrls('posts', 'created_by', me),
+    myImageUrls('messages', 'sender_id', me),
+    listMyFolder('photos', me),
+    listMyFolder('photos', `thumbs/${me}`),
+    listMyFolder('photos', `avatars/${me}`),
+    listMyFolder('photos', `chat/${me}`),
+    listMyFolder('videos', me),
+  ]);
+  const photos = new Set([...own, ...thumbs, ...avatars, ...chat]);
+  // File nằm ngoài các thư mục trên (bài / tin nhắn cũ): lấy từ link trong dữ liệu
+  for (const url of posts) {
+    const path = storagePathFromUrl(url);
+    if (path) {
+      photos.add(path);
+      photos.add(`thumbs/${path}`);
+    }
+  }
+  for (const url of messages) {
+    const path = storagePathFromUrl(url);
+    if (path) photos.add(path);
+  }
+  return { photos: [...photos], videos };
+}
+
+/** Xoá theo từng nhóm 100 file, lỗi thì thử lại 1 lần. Trả về số file chưa xoá được. */
+async function removeAll(bucket: string, paths: string[]) {
+  let failed = 0;
+  for (let i = 0; i < paths.length; i += 100) {
+    const batch = paths.slice(i, i + 100);
+    let { error } = await supabase.storage.from(bucket).remove(batch);
+    if (error) ({ error } = await supabase.storage.from(bucket).remove(batch));
+    if (error) failed += batch.length;
+  }
+  return failed;
 }
 
 /**
- * Xoá file ảnh của tôi trong Storage: ảnh check-in + thumbnail, ảnh gửi trong chat, ảnh đại diện (cả ảnh cũ).
- * Phải chạy TRƯỚC khi xoá tài khoản (sau đó không còn bài / tin nhắn để biết file nào là của mình).
- * Lỗi thì bỏ qua: việc chính là xoá tài khoản.
+ * Xoá vĩnh viễn tài khoản + toàn bộ dữ liệu (ảnh, đánh giá, tin nhắn).
+ * Thứ tự an toàn: gom danh sách file → xoá tài khoản trên server → chỉ khi đã xoá xong mới xoá file.
+ * Bước nào trước khi xoá tài khoản lỗi thì dừng, tài khoản và ảnh còn nguyên.
  */
-async function deleteMyFiles(me: string) {
-  try {
-    const [posts, messages, profile, avatars] = await Promise.all([
-      supabase.from('posts').select('image_url').eq('created_by', me),
-      supabase.from('messages').select('image_url').eq('sender_id', me).not('image_url', 'is', null),
-      supabase.from('profiles').select('avatar_url').eq('id', me).maybeSingle(),
-      supabase.storage.from('photos').list(`avatars/${me}`, { limit: 1000 }),
-    ]);
-    const paths = new Set<string>();
-    for (const p of posts.data ?? []) {
-      const path = p.image_url ? storagePathFromUrl(p.image_url) : null;
-      if (path) {
-        paths.add(path);
-        paths.add(`thumbs/${path}`);
-      }
-    }
-    for (const m of messages.data ?? []) {
-      const path = m.image_url ? storagePathFromUrl(m.image_url) : null;
-      if (path) paths.add(path);
-    }
-    const avatar = profile.data?.avatar_url ? storagePathFromUrl(profile.data.avatar_url) : null;
-    if (avatar) paths.add(avatar);
-    for (const f of avatars.data ?? []) paths.add(`avatars/${me}/${f.name}`);
-
-    const all = [...paths];
-    for (let i = 0; i < all.length; i += 100) {
-      const { error } = await supabase.storage.from('photos').remove(all.slice(i, i + 100));
-      if (error) console.warn('Không xoá được một số ảnh:', error.message);
-    }
-    // Video (Premium): mọi file nằm trong thư mục videos/<id của tôi>
-    const videos = await supabase.storage.from('videos').list(me, { limit: 1000 });
-    const videoPaths = (videos.data ?? []).map((f) => `${me}/${f.name}`);
-    for (let i = 0; i < videoPaths.length; i += 100) {
-      const { error } = await supabase.storage.from('videos').remove(videoPaths.slice(i, i + 100));
-      if (error) console.warn('Không xoá được một số video:', error.message);
-    }
-  } catch (e: any) {
-    console.warn('Không dọn được ảnh:', e?.message ?? e);
-  }
-}
-
-/** Xoá vĩnh viễn tài khoản + toàn bộ dữ liệu (ảnh, đánh giá, tin nhắn) */
 export async function deleteMyAccount() {
   const me = await requireUserId();
-  await deleteMyFiles(me);
+  // Lấy token mới (hạn ~1 giờ): xoá tài khoản xong thì không làm mới token được nữa, mà vẫn cần token để dọn file
+  const { error: refreshError } = await supabase.auth.refreshSession();
+  if (refreshError) throw friendlyAuthError(refreshError);
+
+  // Phải gom TRƯỚC: xoá tài khoản xong thì không còn bài / tin nhắn để biết file nào là của mình
+  const files = await collectMyFiles(me);
+
   const { error } = await supabase.rpc('delete_my_account');
   if (error) throw mapMigrationError(error);
-  await supabase.auth.signOut();
+
+  // Storage chỉ kiểm tra chữ ký token, file vẫn mang owner_id của tôi → token cũ vẫn xoá được
+  const failed = (await removeAll('photos', files.photos)) + (await removeAll('videos', files.videos));
+  if (failed) console.warn(`Xoá tài khoản: còn ${failed} file chưa xoá được`);
+
+  // Quên tài khoản TRƯỚC khi đăng xuất (màn chào mở ra ngay khi đăng xuất, không được hiện "Chào lại")
+  await forgetLastAccount();
+  // Dọn widget, push và phiên đăng nhập trên máy này (dữ liệu trên server đã xoá theo tài khoản)
+  await signOut();
 }
 
 /**

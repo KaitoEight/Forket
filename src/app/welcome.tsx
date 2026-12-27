@@ -108,8 +108,6 @@ function WelcomeBack({ account, onForget }: { account: LastAccount; onForget: ()
       { text: 'Quên', style: 'destructive', onPress: onForget },
     ]);
 
-  const firstName = account.display_name.trim().split(/\s+/).pop() ?? account.display_name;
-
   return (
     <KeyboardAvoidingView style={styles.screen} behavior="padding">
       <StatusBar style={statusBarStyle} />
@@ -125,7 +123,10 @@ function WelcomeBack({ account, onForget }: { account: LastAccount; onForget: ()
         <View style={styles.avatarRing}>
           <Avatar name={account.display_name} seed={account.username} uri={account.avatar_url} size={96} />
         </View>
-        <Text style={styles.hello}>Chào lại, {firstName}</Text>
+        {/* Cả tên hiển thị: người dùng gõ tên theo thứ tự nào cũng đúng (lấy 1 chữ dễ ra họ) */}
+        <Text style={styles.hello} numberOfLines={2}>
+          Chào lại, {account.display_name.trim()}
+        </Text>
 
         <View style={styles.accountPill}>
           <Ionicons name="mail-outline" size={15} color={colors.textMuted} />
@@ -149,21 +150,30 @@ function WelcomeBack({ account, onForget }: { account: LastAccount; onForget: ()
         <Button label="Đăng nhập" size="lg" full loading={busy} disabled={password.length < 6} onPress={submit} />
 
         <View style={styles.links}>
-          <Pressable onPress={() => router.push({ pathname: '/sign-in', params: { mode: 'signin' } })} hitSlop={8}>
+          <Pressable
+            onPress={() => router.push({ pathname: '/sign-in', params: { mode: 'signin' } })}
+            style={styles.linkBox}
+            accessibilityRole="button"
+          >
             <Text style={styles.link}>Dùng tài khoản khác</Text>
           </Pressable>
           <Text style={styles.linkDot}>·</Text>
-          <Pressable onPress={() => router.push({ pathname: '/sign-in', params: { mode: 'signup' } })} hitSlop={8}>
+          <Pressable
+            onPress={() => router.push({ pathname: '/sign-in', params: { mode: 'signup' } })}
+            style={styles.linkBox}
+            accessibilityRole="button"
+          >
             <Text style={styles.link}>Tạo tài khoản mới</Text>
           </Pressable>
         </View>
         <Pressable
           onPress={() => router.push({ pathname: '/reset-password', params: { email: account.email } })}
-          hitSlop={8}
+          style={styles.linkBox}
+          accessibilityRole="button"
         >
           <Text style={styles.link}>Quên mật khẩu?</Text>
         </Pressable>
-        <Pressable onPress={confirmForget} hitSlop={8}>
+        <Pressable onPress={confirmForget} style={styles.linkBox} accessibilityRole="button">
           <Text style={styles.forget}>Quên tài khoản này trên máy</Text>
         </Pressable>
 
@@ -184,7 +194,7 @@ const styles = StyleSheet.create({
   brand: { flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 20 },
   brandText: { color: colors.text, fontSize: 20, fontWeight: '900' },
   avatarRing: { padding: 5, borderRadius: 60, borderWidth: 3, borderColor: colors.accent },
-  hello: { color: colors.text, fontSize: 28, fontWeight: '900', marginTop: 8 },
+  hello: { color: colors.text, fontSize: 28, fontWeight: '900', marginTop: 8, textAlign: 'center' },
   accountPill: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -209,10 +219,11 @@ const styles = StyleSheet.create({
     fontSize: 16,
   },
   error: { color: colors.danger, fontSize: 14, alignSelf: 'stretch' },
-  links: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 8 },
+  links: { flexDirection: 'row', alignItems: 'center', gap: 2, marginTop: 4 },
+  linkBox: { minHeight: 44, paddingHorizontal: 6, alignItems: 'center', justifyContent: 'center' },
   link: { color: colors.accent, fontWeight: '700', fontSize: 14 },
   linkDot: { color: colors.textMuted },
-  forget: { color: colors.textMuted, fontSize: 13, marginTop: 4 },
+  forget: { color: colors.textMuted, fontSize: 13 },
   promise: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 28 },
   promiseText: { color: colors.accent, fontWeight: '800', fontSize: 13 },
 });

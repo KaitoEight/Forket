@@ -13,11 +13,30 @@ type Props = {
   mine: boolean;
   meId: string | undefined;
   onOpen: () => void;
+  /** Tải vòng quay bị lỗi → hiện nút thử lại thay vì "Đang tải…" mãi */
+  failed?: boolean;
+  onRetry?: () => void;
+  /** Giữ lâu → menu tin nhắn (trả lời, báo cáo) */
+  onLongPress?: () => void;
 };
 
 /** Thẻ minigame vòng quay trong chat — bấm để mở vòng quay */
-export function WheelMessageCard({ title, game, entries, mine, meId, onOpen }: Props) {
+export function WheelMessageCard({ title, game, entries, mine, meId, onOpen, failed, onRetry, onLongPress }: Props) {
   if (!game) {
+    if (failed && onRetry) {
+      return (
+        <Pressable
+          onPress={onRetry}
+          onLongPress={onLongPress}
+          style={({ pressed }) => [styles.card, styles.cardTheirs, styles.gone, pressed && styles.pressed]}
+          accessibilityRole="button"
+          accessibilityLabel="Không tải được vòng quay. Thử lại"
+        >
+          <Ionicons name="refresh" size={18} color={colors.accent} />
+          <Text style={styles.muted}>Không tải được · Thử lại</Text>
+        </Pressable>
+      );
+    }
     return (
       <View style={[styles.card, styles.cardTheirs, styles.gone]}>
         <Ionicons name="help-circle-outline" size={18} color={colors.textMuted} />
@@ -48,6 +67,7 @@ export function WheelMessageCard({ title, game, entries, mine, meId, onOpen }: P
   return (
     <Pressable
       onPress={onOpen}
+      onLongPress={onLongPress}
       style={({ pressed }) => [styles.card, mine ? styles.cardMine : styles.cardTheirs, pressed && styles.pressed]}
       accessibilityRole="button"
       accessibilityLabel={`${title ?? mode.label}. ${status}`}

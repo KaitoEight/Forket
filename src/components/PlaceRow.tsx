@@ -15,7 +15,12 @@ export function PlaceRow({ place, action }: { place: MapPlace; action?: ReactNod
     router.navigate({ pathname: '/', params: { focusPlace: place.id, lat: String(place.lat), lng: String(place.lng) } });
 
   return (
-    <Pressable style={({ pressed }) => [styles.row, pressed && styles.pressed]} onPress={open}>
+    <Pressable
+      style={({ pressed }) => [styles.row, pressed && styles.pressed]}
+      onPress={open}
+      accessibilityRole="button"
+      accessibilityLabel={place.avg_rating != null ? `${place.name}, ${place.avg_rating.toFixed(1)} sao` : place.name}
+    >
       <View style={styles.thumb}>
         {place.cover_url ? (
           <Image source={{ uri: place.cover_url }} style={StyleSheet.absoluteFill} contentFit="cover" />

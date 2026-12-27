@@ -1,22 +1,40 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { StatusBar } from 'expo-status-bar';
 import { useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Switch, View } from 'react-native';
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Switch, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Text } from '@/components/AppText';
 import { ScreenHeader, SettingsSection } from '@/components/SettingsUI';
 import { colors, statusBarStyle } from '@/constants/theme';
 import { useAuth, type MyProfile } from '@/lib/auth';
+import { friendlyError } from '@/services/placeService';
 import { updateMyProfile } from '@/services/profileService';
 import { appAlert } from '@/lib/appAlert';
 
 export default function PrivacyScreen() {
   const insets = useSafeAreaInsets();
-  const { profile, refreshProfile } = useAuth();
+  const { profile } = useAuth();
+
+  return (
+    <View style={[styles.screen, { paddingTop: insets.top + 8 }]}>
+      <StatusBar style={statusBarStyle} />
+      <ScreenHeader title="Quyền riêng tư" />
+      {/* Chờ có hồ sơ rồi mới hiện lựa chọn (tránh hiện giá trị mặc định sai rồi giữ luôn) */}
+      {profile ? (
+        <PrivacyForm profile={profile} bottom={insets.bottom} />
+      ) : (
+        <ActivityIndicator color={colors.accent} style={styles.loader} />
+      )}
+    </View>
+  );
+}
+
+function PrivacyForm({ profile, bottom }: { profile: MyProfile; bottom: number }) {
+  const { refreshProfile } = useAuth();
   // Hiện ngay lựa chọn mới, gửi lên server sau (lỗi thì quay về như cũ)
-  const [share, setShare] = useState(profile?.share_activity ?? true);
-  const [discoverable, setDiscoverable] = useState<MyProfile['discoverable']>(profile?.discoverable ?? 'everyone');
+  const [share, setShare] = useState(profile.share_activity);
+  const [discoverable, setDiscoverable] = useState<MyProfile['discoverable']>(profile.discoverable);
 
   const save = async (patch: Partial<MyProfile>, rollback: () => void) => {
     try {
@@ -24,7 +42,7 @@ export default function PrivacyScreen() {
       await refreshProfile();
     } catch (e: any) {
       rollback();
-      appAlert('Không lưu được', e?.message ?? String(e));
+      appAlert('Không lưu được', friendlyError(e));
     }
   };
 
@@ -52,50 +70,44 @@ export default function PrivacyScreen() {
   };
 
   return (
-    <View style={[styles.screen, { paddingTop: insets.top + 8 }]}>
-      <StatusBar style={statusBarStyle} />
-      <ScreenHeader title="Quyền riêng tư" />
-      <ScrollView contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 24 }]}>
-        <SettingsSection
-          title="Hoạt động"
-          footer={
-            share
-              ? 'Bạn bè thấy ảnh check-in, lịch sử quán đã đi và đánh giá của bạn.'
-              : 'Chế độ riêng tư: chỉ mình bạn thấy ảnh, quán đã đi và đánh giá của bạn.'
-          }
-        >
-          <View style={styles.switchRow}>
-            <View style={styles.flex}>
-              <Text style={styles.label}>Chia sẻ hoạt động với bạn bè</Text>
-              <Text style={styles.sub}>Ảnh, quán đã đi, đánh giá</Text>
-            </View>
-            <Switch
-              value={share}
-              onValueChange={toggleShare}
-              trackColor={{ true: colors.accent, false: colors.surfaceHigh }}
-              thumbColor={colors.surface}
-            />
+    <ScrollView contentContainerStyle={[styles.content, { paddingBottom: bottom + 24 }]}>
+      <SettingsSection
+        title="Hoạt động"
+        footer={
+          share
+            ? 'Bạn bè thấy ảnh check-in, lịch sử quán đã đi và đánh giá của bạn.'
+            : 'Chế độ riêng tư: chỉ mình bạn thấy ảnh, quán đã đi và đánh giá của bạn.'
+        }
+      >
+        <View style={styles.switchRow}>
+          <View style={styles.flex}>
+            <Text style={styles.label}>Chia sẻ hoạt động với bạn bè</Text>
+            <Text style={styles.sub}>Ảnh, quán đã đi, đánh giá</Text>
           </View>
-        </SettingsSection>
+          <Switch
+            accessibilityLabel="Chia sẻ hoạt động với bạn bè"
+            value={share}
+            onValueChange={toggleShare}
+            trackColor={{ true: colors.accent, false: colors.surfaceHigh }}
+            thumbColor={colors.surface}
+          />
+        </View>
+      </SettingsSection>
 
-        <SettingsSection
-          title="Ai tìm được tôi bằng @username"
-          footer="Chọn “Chỉ qua QR” thì người khác chỉ kết bạn được khi bạn đưa mã QR cho họ."
-        >
-          <Choice
-            label="Mọi người"
-            selected={discoverable === 'everyone'}
-            onPress={() => chooseDiscoverable('everyone')}
-          />
-          <Choice
-            label="Chỉ qua mã QR"
-            selected={discoverable === 'qr_only'}
-            onPress={() => chooseDiscoverable('qr_only')}
-            last
-          />
-        </SettingsSection>
-      </ScrollView>
-    </View>
+      <SettingsSection title="Ai tìm được tôi bằng @username">
+        <Choice
+          label="Mọi người"
+          selected={discoverable === 'everyone'}
+          onPress={() => chooseDiscoverable('everyone')}
+        />
+        <Choice
+          label="Chỉ qua mã QR"
+          selected={discoverable === 'qr_only'}
+          onPress={() => chooseDiscoverable('qr_only')}
+          last
+        />
+      </SettingsSection>
+    </ScrollView>
   );
 }
 
@@ -115,7 +127,7 @@ function Choice({
       style={({ pressed }) => [styles.choice, !last && styles.border, pressed && styles.pressed]}
       onPress={onPress}
       accessibilityRole="radio"
-      accessibilityState={{ selected }}
+      accessibilityState={{ checked: selected }}
     >
       <Text style={styles.label}>{label}</Text>
       <Ionicons
@@ -130,6 +142,7 @@ function Choice({
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.bg },
   flex: { flex: 1 },
+  loader: { marginTop: 32 },
   content: { padding: 16, gap: 22 },
   switchRow: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14 },
   label: { color: colors.text, fontSize: 15, fontWeight: '600' },

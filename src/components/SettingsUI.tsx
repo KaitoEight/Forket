@@ -1,6 +1,6 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import type { ComponentProps, ReactNode } from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { Pressable, StyleSheet, Switch, View } from 'react-native';
 
 import { Text } from '@/components/AppText';
 import { ICON_BUTTON_SIZE, IconButton } from '@/components/IconButton';
@@ -55,7 +55,10 @@ export function SettingsRow({
       style={({ pressed }) => [styles.row, !last && styles.rowBorder, pressed && onPress && styles.rowPressed]}
       onPress={onPress}
       disabled={!onPress}
+      // Hàng không bấm được mà có nút / công tắc riêng bên phải → để trình đọc màn hình vào được nút đó
+      accessible={!!onPress || !right}
       accessibilityRole={onPress ? 'button' : undefined}
+      accessibilityLabel={value ? `${label}, ${value}` : label}
     >
       <View style={[styles.iconWrap, danger && styles.iconWrapDanger]}>
         <Ionicons name={icon} size={18} color={danger ? colors.danger : colors.accent} />
@@ -69,6 +72,55 @@ export function SettingsRow({
         </Text>
       ) : null}
       {right ?? (onPress ? <Ionicons name="chevron-forward" size={18} color={colors.textMuted} /> : null)}
+    </Pressable>
+  );
+}
+
+/** Hàng có công tắc: bấm cả hàng cũng bật / tắt (vùng bấm lớn), đọc là "công tắc" với trình đọc màn hình */
+export function SettingsSwitchRow({
+  icon,
+  label,
+  value,
+  onValueChange,
+  disabled,
+  last,
+}: {
+  icon: IconName;
+  label: string;
+  value: boolean;
+  onValueChange: (value: boolean) => void;
+  disabled?: boolean;
+  last?: boolean;
+}) {
+  return (
+    <Pressable
+      style={({ pressed }) => [
+        styles.row,
+        !last && styles.rowBorder,
+        pressed && !disabled && styles.rowPressed,
+        disabled && styles.rowDisabled,
+      ]}
+      onPress={() => onValueChange(!value)}
+      disabled={disabled}
+      accessibilityRole="switch"
+      accessibilityLabel={label}
+      accessibilityState={{ checked: value, disabled: !!disabled }}
+    >
+      <View style={styles.iconWrap}>
+        <Ionicons name={icon} size={18} color={colors.accent} />
+      </View>
+      <Text style={[styles.label, { color: colors.text }]} numberOfLines={1}>
+        {label}
+      </Text>
+      <Switch
+        value={value}
+        onValueChange={onValueChange}
+        disabled={disabled}
+        trackColor={{ true: colors.accent, false: colors.surfaceHigh }}
+        thumbColor={colors.surface}
+        accessible={false}
+        importantForAccessibility="no-hide-descendants"
+      />
     </Pressable>
   );
 }
@@ -97,6 +149,7 @@ const styles = StyleSheet.create({
   row: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 14, minHeight: 54 },
   rowBorder: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.border },
   rowPressed: { backgroundColor: colors.surfaceHigh },
+  rowDisabled: { opacity: 0.5 },
   iconWrap: {
     width: 32,
     height: 32,

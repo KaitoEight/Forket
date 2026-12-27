@@ -4,13 +4,14 @@ import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import * as Clipboard from 'expo-clipboard';
 import { useCallback, useState } from 'react';
-import { ActivityIndicator, Modal, Pressable, ScrollView, Share, StyleSheet, Switch, View } from 'react-native';
+import { ActivityIndicator, Modal, Platform, Pressable, ScrollView, Share, StyleSheet, Switch, View } from 'react-native';
 import QRCode from 'react-native-qrcode-svg';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Text, TextInput } from '@/components/AppText';
 import { Avatar } from '@/components/Avatar';
 import { FriendSelectList } from '@/components/chat/FriendSelectList';
+import { askMuteDuration, muteLabel } from '@/components/chat/muteOptions';
 import { GroupAvatar } from '@/components/GroupAvatar';
 import { ScreenHeader, SettingsRow, SettingsSection } from '@/components/SettingsUI';
 import { Button } from '@/components/ui/Button';
@@ -21,15 +22,18 @@ import { useAuth, type Profile } from '@/lib/auth';
 import { confirmAction, showError } from '@/lib/confirm';
 import {
   addGroupMembers,
+  chatErrorTitle,
   fetchConversationInfo,
   fetchGroupPrivacy,
   fetchJoinRequests,
   fetchMutualCandidates,
+  fetchMyMembership,
   groupInviteLink,
   removeGroupMember,
   renameGroup,
   resetGroupInvite,
   resolveJoinRequest,
+  setConversationMute,
   setGroupApproval,
   setGroupAvatar,
   setGroupPrivacy,
@@ -37,8 +41,10 @@ import {
   type GroupJoinMode,
   type GroupPrivacy,
   type JoinRequest,
+  type Membership,
 } from '@/services/chatService';
 import { fetchFriends } from '@/services/friendService';
+import { friendlyError } from '@/services/placeService';
 
 type Member = ConversationInfo['members'][number];
 
@@ -72,20 +78,31 @@ export default function GroupInfoScreen() {
   const [inviteOpen, setInviteOpen] = useState(false);
   const [extra, setExtra] = useState<(Profile & { mutual_count: number })[]>([]);
   const [requests, setRequests] = useState<JoinRequest[]>([]);
+  // Tải nhóm lỗi (mất mạng…) — khác với tải được mà không còn là thành viên
+  const [loadError, setLoadError] = useState(false);
+  // Danh sách bạn bè trong hộp "Thêm vào nhóm": đang tải / lỗi
+  const [friendsState, setFriendsState] = useState<'loading' | 'ok' | 'error'>('loading');
+  // Tắt thông báo của riêng tôi; null = server chưa có (ẩn dòng)
+  const [membership, setMembership] = useState<Membership | null>(null);
 
   const load = useCallback(async () => {
     if (!id) return;
     try {
-      const [i, p, r] = await Promise.all([
+      const [i, p, r, mem] = await Promise.all([
         fetchConversationInfo(id),
         fetchGroupPrivacy(id).catch(() => null),
         fetchJoinRequests(id).catch(() => []),
+        fetchMyMembership(id).catch(() => null),
       ]);
       setInfo(i);
       if (p) setPrivacy(p);
       setRequests(r);
+      setMembership(mem);
+      setLoadError(false);
     } catch (e: any) {
-      showError('Không tải được nhóm', e?.message ?? String(e));
+      // Đang có dữ liệu cũ thì giữ nguyên; chưa có gì thì màn hình hiện nút thử lại
+      console.warn('Không tải được nhóm:', e?.message ?? e);
+      setLoadError(true);
     }
   }, [id]);
 
@@ -99,6 +116,11 @@ export default function GroupInfoScreen() {
     }, [load])
   );
 
+  const retry = () => {
+    setLoading(true);
+    load().finally(() => setLoading(false));
+  };
+
   if (loading) {
     return (
       <View style={[styles.screen, styles.centered]}>
@@ -110,7 +132,16 @@ export default function GroupInfoScreen() {
     return (
       <View style={[styles.screen, { paddingTop: insets.top + 8 }]}>
         <ScreenHeader title="Nhóm" />
-        <EmptyState icon="people-outline" title="Bạn không còn ở trong nhóm này" />
+        {loadError ? (
+          <EmptyState
+            icon="cloud-offline-outline"
+            tone="danger"
+            title="Không tải được nhóm"
+            action={{ label: 'Thử lại', icon: 'refresh', onPress: retry }}
+          />
+        ) : (
+          <EmptyState icon="people-outline" title="Bạn không còn ở trong nhóm này" />
+        )}
       </View>
     );
   }
@@ -127,7 +158,7 @@ export default function GroupInfoScreen() {
       await action();
       await load();
     } catch (e: any) {
-      showError('Không thực hiện được', e?.message ?? String(e));
+      showError('Không thực hiện được', friendlyError(e) ?? '');
     } finally {
       setBusy(false);
     }
@@ -146,20 +177,20 @@ export default function GroupInfoScreen() {
       await setGroupAvatar(info.id, result.assets[0]);
       await load();
     } catch (e: any) {
-      showError('Không đổi được ảnh nhóm', e?.message ?? String(e));
+      showError('Không đổi được ảnh nhóm', friendlyError(e) ?? '');
     } finally {
       setAvatarBusy(false);
     }
   };
 
   const removeAvatar = async () => {
-    if (!(await confirmAction('Gỡ ảnh nhóm?', 'Nhóm sẽ quay về icon mặc định.', 'Gỡ ảnh'))) return;
+    if (!(await confirmAction('Gỡ ảnh nhóm?', '', 'Gỡ ảnh'))) return;
     setAvatarBusy(true);
     try {
       await setGroupAvatar(info.id, null);
       await load();
     } catch (e: any) {
-      showError('Không gỡ được ảnh', e?.message ?? String(e));
+      showError('Không gỡ được ảnh', friendlyError(e) ?? '');
     } finally {
       setAvatarBusy(false);
     }
@@ -168,9 +199,13 @@ export default function GroupInfoScreen() {
   const openAdd = async () => {
     setPicked([]);
     setAdding(true);
+    setFriendsState('loading');
     try {
       setFriends(await fetchFriends());
-    } catch {}
+      setFriendsState('ok');
+    } catch {
+      setFriendsState('error');
+    }
     // Nhóm "bạn chung" / "mở": gợi ý thêm bạn của các thành viên khác
     if (privacy.join_mode !== 'friends') {
       try {
@@ -203,6 +238,26 @@ export default function GroupInfoScreen() {
     }
   };
 
+  /** Bật công tắc → chọn tắt bao lâu; tắt công tắc → bật lại thông báo. Đổi ngay, lỗi thì trả lại */
+  const changeMute = async (until: Date | 'infinity' | null) => {
+    if (!membership) return;
+    const before = membership;
+    const value = until === null ? null : until === 'infinity' ? 'infinity' : until.toISOString();
+    setMembership({ ...before, muted_until: value, muted: value !== null });
+    try {
+      await setConversationMute(info.id, until);
+    } catch (e) {
+      setMembership(before);
+      const title = chatErrorTitle(e, 'Không đổi được');
+      if (title) appAlert(title);
+    }
+  };
+
+  const toggleMute = (on: boolean) => {
+    if (on) askMuteDuration('Tắt thông báo', (until) => void changeMute(until));
+    else void changeMute(null);
+  };
+
   const hints: Record<string, string> = {};
   for (const x of extra) if (x.mutual_count > 0) hints[x.id] = `${x.mutual_count} bạn chung`;
 
@@ -223,7 +278,7 @@ export default function GroupInfoScreen() {
       await removeGroupMember(info.id, meId!);
       router.dismissTo('/messages');
     } catch (e: any) {
-      showError('Không rời được', e?.message ?? String(e));
+      showError('Không rời được', friendlyError(e) ?? '');
     }
   };
 
@@ -261,9 +316,7 @@ export default function GroupInfoScreen() {
           <Text style={styles.name}>{info.name}</Text>
           <Text style={styles.centerText}>{info.members.length} thành viên</Text>
           {isAdmin && info.avatar_url && !avatarBusy && (
-            <Pressable onPress={removeAvatar} hitSlop={8}>
-              <Text style={styles.removeLink}>Gỡ ảnh nhóm</Text>
-            </Pressable>
+            <Button label="Gỡ ảnh nhóm" variant="ghost" size="sm" onPress={removeAvatar} style={styles.selfCenter} />
           )}
         </View>
 
@@ -283,6 +336,25 @@ export default function GroupInfoScreen() {
           )}
           <SettingsRow icon="person-add-outline" label="Thêm bạn bè vào nhóm" onPress={openAdd} last />
         </SettingsSection>
+
+        {membership && (
+          <SettingsSection>
+            <SettingsRow
+              icon={membership.muted ? 'notifications-off-outline' : 'notifications-outline'}
+              label="Tắt thông báo"
+              value={membership.muted ? muteLabel(membership.muted_until) : undefined}
+              right={
+                <Switch
+                  value={membership.muted}
+                  onValueChange={toggleMute}
+                  trackColor={{ true: colors.accent }}
+                  accessibilityLabel="Tắt thông báo"
+                />
+              }
+              last
+            />
+          </SettingsSection>
+        )}
 
         {isAdmin && (
           <SettingsSection title="Ai vào được nhóm">
@@ -327,6 +399,13 @@ export default function GroupInfoScreen() {
             {privacy.join_mode === 'open' && inviteLink && (
               <SettingsRow icon="qr-code-outline" label="Link và mã QR mời vào nhóm" onPress={() => setInviteOpen(true)} last />
             )}
+          </SettingsSection>
+        )}
+
+        {/* Nhóm mở: thành viên nào cũng mời được bằng link / QR (chỉ trưởng nhóm tạo mã mới) */}
+        {!isAdmin && privacy.join_mode === 'open' && inviteLink && (
+          <SettingsSection>
+            <SettingsRow icon="qr-code-outline" label="Link và mã QR mời vào nhóm" onPress={() => setInviteOpen(true)} last />
           </SettingsSection>
         )}
 
@@ -485,11 +564,26 @@ export default function GroupInfoScreen() {
                     variant="ghost"
                     size="sm"
                     loading={busy}
-                    onPress={async () => {
-                      if (!(await confirmAction('Tạo mã mới?', 'Link và QR cũ sẽ không dùng được nữa.', 'Tạo mã mới'))) return;
-                      run(async () => {
-                        await resetGroupInvite(info.id);
-                      });
+                    onPress={() => {
+                      // iOS không mở được hộp xác nhận chồng lên bảng này → đóng bảng trước, xong thì mở lại
+                      setInviteOpen(false);
+                      setTimeout(
+                        async () => {
+                          if (!(await confirmAction('Tạo mã mới?', 'Link và QR cũ sẽ không dùng được nữa.', 'Tạo mã mới'))) {
+                            return;
+                          }
+                          setBusy(true);
+                          try {
+                            await resetGroupInvite(info.id);
+                            await load();
+                            setInviteOpen(true);
+                          } catch (e: any) {
+                            showError('Không tạo được mã mới', friendlyError(e) ?? '');
+                          }
+                          setBusy(false);
+                        },
+                        Platform.OS === 'ios' ? 450 : 0
+                      );
                     }}
                   />
                 )}
@@ -506,13 +600,25 @@ export default function GroupInfoScreen() {
           <View style={[styles.sheet, { paddingBottom: insets.bottom + 16 }]}>
             <Text style={styles.dialogTitle}>Thêm vào nhóm</Text>
             <ScrollView style={styles.sheetList}>
-              <FriendSelectList
-                friends={candidates}
-                selected={picked}
-                onToggle={(fid) => setPicked((l) => (l.includes(fid) ? l.filter((x) => x !== fid) : [...l, fid]))}
-                emptyText="Tất cả bạn bè của bạn đã ở trong nhóm."
-                hints={hints}
-              />
+              {friendsState === 'loading' && candidates.length === 0 ? (
+                <ActivityIndicator color={colors.accent} style={styles.sheetLoader} />
+              ) : friendsState === 'error' && candidates.length === 0 ? (
+                <EmptyState
+                  compact
+                  icon="cloud-offline-outline"
+                  tone="danger"
+                  title="Không tải được bạn bè"
+                  action={{ label: 'Thử lại', icon: 'refresh', onPress: openAdd }}
+                />
+              ) : (
+                <FriendSelectList
+                  friends={candidates}
+                  selected={picked}
+                  onToggle={(fid) => setPicked((l) => (l.includes(fid) ? l.filter((x) => x !== fid) : [...l, fid]))}
+                  emptyText="Bạn bè đều đã ở trong nhóm"
+                  hints={hints}
+                />
+              )}
             </ScrollView>
             <Button
               label={picked.length > 0 ? `Thêm ${picked.length} người` : 'Thêm'}
@@ -530,7 +636,7 @@ export default function GroupInfoScreen() {
                 } catch (e: any) {
                   // Đóng hộp chọn trước để popup lỗi không bị hộp chọn che mất
                   setAdding(false);
-                  showError('Không thêm được', e?.message ?? String(e));
+                  showError('Không thêm được', friendlyError(e) ?? '');
                 } finally {
                   setBusy(false);
                 }
@@ -546,6 +652,7 @@ export default function GroupInfoScreen() {
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.bg },
   centered: { alignItems: 'center', justifyContent: 'center' },
+  selfCenter: { alignSelf: 'center' },
   flex: { flex: 1 },
   content: { padding: 16, gap: 22 },
   top: { alignItems: 'center', gap: 6 },
@@ -575,7 +682,6 @@ const styles = StyleSheet.create({
   },
   name: { color: colors.text, fontSize: 22, fontWeight: '900', marginTop: 6 },
   centerText: { color: colors.textMuted, fontSize: 13, textAlign: 'center' },
-  removeLink: { color: colors.danger, fontSize: 13, fontWeight: '700', marginTop: 2 },
   member: { flexDirection: 'row', alignItems: 'center', paddingRight: 10 },
   memberMain: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 14, paddingVertical: 10 },
   border: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.border },
@@ -620,6 +726,7 @@ const styles = StyleSheet.create({
     maxHeight: '75%',
   },
   sheetList: { flexGrow: 0 },
+  sheetLoader: { marginVertical: 24 },
   modeRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 14, paddingVertical: 12 },
   modeLabel: { color: colors.text, fontWeight: '700', fontSize: 15 },
   modeLabelOn: { color: colors.accentText },

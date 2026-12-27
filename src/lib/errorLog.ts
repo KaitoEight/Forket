@@ -30,17 +30,47 @@ export function logError(error: unknown, context?: string) {
 
 type GlobalHandler = (error: unknown, isFatal?: boolean) => void;
 type ErrorUtilsLike = { getGlobalHandler(): GlobalHandler; setGlobalHandler(handler: GlobalHandler): void };
+type HermesLike = {
+  enablePromiseRejectionTracker?: (options: {
+    allRejections: boolean;
+    onUnhandled: (id: number, error: unknown) => void;
+  }) => void;
+};
 
 let installed = false;
 
-/** Lỗi JS không ai bắt (VD: trong onPress) → ghi lại, rồi để React Native xử lý như cũ */
+/**
+ * Lỗi JS không ai bắt (VD: trong onPress) và promise bị lỗi mà không ai .catch → ghi lại.
+ * Lỗi thường vẫn để React Native xử lý như cũ.
+ */
 export function installGlobalErrorLogging() {
-  const errorUtils = (globalThis as { ErrorUtils?: ErrorUtilsLike }).ErrorUtils;
-  if (installed || !errorUtils) return;
+  if (installed) return;
   installed = true;
-  const previous = errorUtils.getGlobalHandler();
-  errorUtils.setGlobalHandler((error, isFatal) => {
-    logError(error, isFatal ? 'fatal' : 'uncaught');
-    previous(error, isFatal);
-  });
+
+  if (Platform.OS === 'web') {
+    // Lúc render trang trên server không có window
+    if (typeof window === 'undefined') return;
+    window.addEventListener('error', (e) => logError(e.error ?? e.message, 'uncaught'));
+    window.addEventListener('unhandledrejection', (e) => logError(e.reason, 'unhandled-promise'));
+    return;
+  }
+
+  const errorUtils = (globalThis as { ErrorUtils?: ErrorUtilsLike }).ErrorUtils;
+  if (errorUtils) {
+    const previous = errorUtils.getGlobalHandler();
+    errorUtils.setGlobalHandler((error, isFatal) => {
+      logError(error, isFatal ? 'fatal' : 'uncaught');
+      previous(error, isFatal);
+    });
+  }
+
+  // Bản dev: React Native đã tự theo dõi (hiện cảnh báo trên màn hình) → không ghi đè.
+  // Bản phát hành: không ai theo dõi → bật để ghi lên server.
+  const hermes = (globalThis as { HermesInternal?: HermesLike }).HermesInternal;
+  if (!__DEV__ && hermes?.enablePromiseRejectionTracker) {
+    hermes.enablePromiseRejectionTracker({
+      allRejections: true,
+      onUnhandled: (_id, error) => logError(error, 'unhandled-promise'),
+    });
+  }
 }

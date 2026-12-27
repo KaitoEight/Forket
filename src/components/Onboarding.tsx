@@ -5,6 +5,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Text } from '@/components/AppText';
 import { BrandMark } from '@/components/BrandMark';
+import { Button } from '@/components/ui/Button';
 import { colors, radius } from '@/constants/theme';
 
 type IconName = ComponentProps<typeof Ionicons>['name'];
@@ -85,7 +86,8 @@ export function Onboarding({
         </View>
         {!last && (
           <Pressable
-            hitSlop={10}
+            style={styles.skipBox}
+            accessibilityRole="button"
             onPress={() => {
               goTo(SLIDES.length - 1);
               onSkip?.();
@@ -106,7 +108,12 @@ export function Onboarding({
         showsHorizontalScrollIndicator={false}
         keyExtractor={(s) => s.key}
         getItemLayout={(_, i) => ({ length: width, offset: width * i, index: i })}
-        onMomentumScrollEnd={(e) => setIndex(Math.round(e.nativeEvent.contentOffset.x / width))}
+        // Theo dõi khi đang cuộn (web không có sự kiện momentum → trang hiện tại không bao giờ đổi)
+        scrollEventThrottle={16}
+        onScroll={(e) => {
+          const i = Math.round(e.nativeEvent.contentOffset.x / width);
+          setIndex(Math.max(0, Math.min(SLIDES.length - 1, i)));
+        }}
         renderItem={({ item }) => (
           <View style={[styles.slide, { width, height: listH || undefined }]}>
             <Illustration slide={item} />
@@ -118,7 +125,14 @@ export function Onboarding({
 
       <View style={styles.dots}>
         {SLIDES.map((s, i) => (
-          <Pressable key={s.key} hitSlop={6} onPress={() => goTo(i)} accessibilityLabel={`Trang ${i + 1}`}>
+          <Pressable
+            key={s.key}
+            style={styles.dotBox}
+            onPress={() => goTo(i)}
+            accessibilityRole="button"
+            accessibilityLabel={`Trang ${i + 1}`}
+            accessibilityState={{ selected: i === index }}
+          >
             <View style={[styles.dot, i === index && styles.dotActive]} />
           </Pressable>
         ))}
@@ -132,10 +146,7 @@ export function Onboarding({
         {last ? (
           footer
         ) : (
-          <Pressable style={styles.next} onPress={() => goTo(index + 1)}>
-            <Text style={styles.nextText}>Tiếp</Text>
-            <Ionicons name="arrow-forward" size={18} color={colors.onAccent} />
-          </Pressable>
+          <Button label="Tiếp" size="lg" full onPress={() => goTo(Math.min(index + 1, SLIDES.length - 1))} />
         )}
       </View>
     </View>
@@ -172,6 +183,7 @@ const styles = StyleSheet.create({
   top: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 24 },
   brand: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   brandText: { color: colors.text, fontSize: 20, fontWeight: '900' },
+  skipBox: { minHeight: 44, paddingHorizontal: 8, marginRight: -8, justifyContent: 'center' },
   skip: { color: colors.textMuted, fontWeight: '700', fontSize: 15 },
   list: { flex: 1 },
   slide: { paddingHorizontal: 28, justifyContent: 'center' },
@@ -205,20 +217,11 @@ const styles = StyleSheet.create({
   badgeText: { color: colors.text, fontWeight: '700', fontSize: 13 },
   kicker: { color: colors.caramelText, fontWeight: '800', fontSize: 13, textTransform: 'uppercase', letterSpacing: 1 },
   title: { color: colors.text, fontSize: 32, lineHeight: 38, fontWeight: '900', marginTop: 8 },
-  dots: { flexDirection: 'row', justifyContent: 'center', gap: 8, marginVertical: 16 },
+  dots: { flexDirection: 'row', justifyContent: 'center', marginVertical: 2 },
+  dotBox: { minWidth: 24, height: 44, paddingHorizontal: 4, alignItems: 'center', justifyContent: 'center' },
   dot: { width: 8, height: 8, borderRadius: 4, backgroundColor: colors.border },
   dotActive: { width: 24, backgroundColor: colors.accent },
   bottom: { paddingHorizontal: 24, gap: 14 },
   promise: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 },
   promiseText: { color: colors.accent, fontWeight: '800', fontSize: 14 },
-  next: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-    backgroundColor: colors.accent,
-    height: 54,
-    borderRadius: radius.pill,
-  },
-  nextText: { color: colors.onAccent, fontWeight: '800', fontSize: 16 },
 });

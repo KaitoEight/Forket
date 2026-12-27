@@ -9,6 +9,8 @@ const PLANS = {
 
 const WEB_URL = Deno.env.get('APP_WEB_URL') ?? 'https://forket.expo.app';
 
+const PAY_ERROR = 'Không tạo được mã thanh toán';
+
 /** Chỉ cho quay về web của Forket hoặc localhost (chạy thử) */
 function returnBase(origin: string | null) {
   if (origin && /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)) return origin;
@@ -35,6 +37,14 @@ Deno.serve(async (req) => {
   const checksumKey = Deno.env.get('PAYOS_CHECKSUM_KEY');
   if (!clientId || !apiKey || !checksumKey) return json({ error: 'Chưa cấu hình PayOS' }, 500);
 
+  // Chống spam tạo đơn: tối đa 5 đơn / người / 10 phút (lỗi đếm thì vẫn cho tạo, không chặn người mua)
+  const { count: recent } = await admin
+    .from('premium_orders')
+    .select('order_code', { count: 'exact', head: true })
+    .eq('user_id', user.id)
+    .gte('created_at', new Date(Date.now() - 10 * 60 * 1000).toISOString());
+  if ((recent ?? 0) >= 5) return json({ error: 'Thử lại sau ít phút' }, 429);
+
   // Mã đơn: số nguyên, duy nhất (ms × 1000 + ngẫu nhiên), vẫn < 2^53
   const orderCode = Date.now() * 1000 + Math.floor(Math.random() * 1000);
   const description = 'Forket'; // PayOS: tối đa 9 ký tự với tài khoản chưa liên kết
@@ -48,7 +58,11 @@ Deno.serve(async (req) => {
     plan: planId,
     amount: plan.amount,
   });
-  if (insertError) return json({ error: insertError.message }, 500);
+  // Lỗi database chỉ ghi log (không trả nguyên văn cho app)
+  if (insertError) {
+    console.error('premium_orders insert failed', insertError);
+    return json({ error: PAY_ERROR }, 500);
+  }
 
   const signature = await hmacSha256Hex(
     checksumKey,
@@ -72,7 +86,8 @@ Deno.serve(async (req) => {
   const payos = await res.json().catch(() => null);
   if (!res.ok || payos?.code !== '00' || !payos?.data?.checkoutUrl) {
     await admin.from('premium_orders').update({ status: 'cancelled' }).eq('order_code', orderCode);
-    return json({ error: payos?.desc ?? 'PayOS lỗi' }, 502);
+    console.error('PayOS payment-request failed', res.status, payos?.code, payos?.desc);
+    return json({ error: PAY_ERROR }, 502);
   }
 
   await admin

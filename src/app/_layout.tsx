@@ -2,20 +2,23 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import { useFonts } from 'expo-font';
 import { DefaultTheme, router, Stack, type Href, ThemeProvider, type ErrorBoundaryProps } from 'expo-router';
 import * as Notifications from 'expo-notifications';
+import * as SplashScreen from 'expo-splash-screen';
 import { useEffect } from 'react';
-import { ActivityIndicator, AppState, Platform, Pressable, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, AppState, Platform, StyleSheet, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 
 import { Text } from '@/components/AppText';
 import { InAppNotifications } from '@/components/InAppNotifications';
+import { Button } from '@/components/ui/Button';
 import { fontAssets } from '@/constants/fonts';
-import { colors, isDark, radius } from '@/constants/theme';
+import { colors, isDark } from '@/constants/theme';
 import { markActive } from '@/lib/activity';
 import { AlertHost } from '@/lib/appAlert';
 import { AuthProvider, useAuth } from '@/lib/auth';
 import { installGlobalErrorLogging, logError } from '@/lib/errorLog';
 import { takeInvite } from '@/lib/pendingInvite';
 import { openFromPush, registerForPush } from '@/lib/push';
+import { cancelReminders, isReminderData, syncReminders } from '@/lib/reminders';
 import { onWebPushOpen } from '@/lib/webPush';
 import { syncWidget } from '@/lib/widget';
 import { loadCategories } from '@/services/categoryService';
@@ -23,10 +26,18 @@ import { clearMustTry, loadMustTry } from '@/services/mustTryService';
 
 installGlobalErrorLogging();
 
+// Giữ màn chờ (splash) của hệ thống tới khi đọc xong phiên đăng nhập + font → không chớp sang màn xoay vòng
+SplashScreen.preventAutoHideAsync().catch(() => {});
+/** Phòng khi tải mãi không xong: quá chừng này thì vẫn ẩn splash (màn xoay vòng hiện ra) */
+const SPLASH_MAX_MS = 8000;
+/** Đặt lại lời nhắc trên máy khi quay lại app: tối đa 1 lần trong chừng này (trừ khi đã sang ngày mới) */
+const REMINDER_SYNC_MS = 10 * 60 * 1000;
+
 /** Lỗi khi vẽ màn hình (bất kỳ màn nào) → màn "Thử lại" thay vì app trắng / văng ra */
 export function ErrorBoundary({ error, retry }: ErrorBoundaryProps) {
   useEffect(() => {
     logError(error, 'render');
+    SplashScreen.hide();
   }, [error]);
 
   return (
@@ -34,9 +45,7 @@ export function ErrorBoundary({ error, retry }: ErrorBoundaryProps) {
       <Ionicons name="cloud-offline-outline" size={44} color={colors.textMuted} />
       <Text style={styles.crashTitle}>Có lỗi xảy ra</Text>
       {__DEV__ && <Text style={styles.crashDetail}>{error.message}</Text>}
-      <Pressable style={({ pressed }) => [styles.crashBtn, pressed && styles.pressed]} onPress={retry}>
-        <Text style={styles.crashBtnText}>Thử lại</Text>
-      </Pressable>
+      <Button label="Thử lại" icon="refresh" size="md" onPress={retry} style={styles.crashBtn} />
     </View>
   );
 }
@@ -73,6 +82,17 @@ function RootStack() {
   // Font Be Vietnam Pro (lỗi tải font thì vẫn chạy bằng font hệ thống)
   const [fontsLoaded, fontError] = useFonts(fontAssets);
   const userId = session?.user.id;
+  const ready = !loading && (fontsLoaded || !!fontError);
+
+  // Đã sẵn sàng (hoặc chờ quá lâu) → ẩn splash của hệ thống
+  useEffect(() => {
+    if (ready) {
+      SplashScreen.hide();
+      return;
+    }
+    const t = setTimeout(() => SplashScreen.hide(), SPLASH_MAX_MS);
+    return () => clearTimeout(t);
+  }, [ready]);
 
   // Đăng nhập xong → nạp danh sách loại quán từ server (lỗi thì dùng danh sách dự phòng trong app)
   useEffect(() => {
@@ -96,6 +116,25 @@ function RootStack() {
   useEffect(() => {
     if (userId) loadMustTry().catch(() => {});
     else clearMustTry();
+  }, [userId]);
+
+  // Lời nhắc check-in / giữ chuỗi (đặt trên máy, chỉ khi đã có quyền thông báo): lúc mở app + khi quay lại app.
+  // Đăng xuất / đổi tài khoản → huỷ lời nhắc của tài khoản cũ.
+  useEffect(() => {
+    if (!userId || Platform.OS === 'web') return;
+    let last = new Date();
+    syncReminders();
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state !== 'active') return;
+      const now = new Date();
+      if (now.getTime() - last.getTime() < REMINDER_SYNC_MS && now.getDate() === last.getDate()) return;
+      last = now;
+      syncReminders();
+    });
+    return () => {
+      sub.remove();
+      cancelReminders();
+    };
   }, [userId]);
 
   // Ghi nhận ngày có mở app (mở lần đầu + mỗi lần quay lại app)
@@ -122,7 +161,8 @@ function RootStack() {
     };
   }, [userId]);
 
-  if (loading || (!fontsLoaded && !fontError)) {
+  // Nằm dưới splash của hệ thống (chỉ thấy trên web hoặc khi tải quá lâu)
+  if (!ready) {
     return (
       <View style={styles.splash}>
         <ActivityIndicator color={colors.accent} />
@@ -163,6 +203,8 @@ function RootStack() {
           <Stack.Screen name="settings/privacy" options={{ animation: 'slide_from_right' }} />
           <Stack.Screen name="settings/blocked" options={{ animation: 'slide_from_right' }} />
           <Stack.Screen name="settings/password" options={{ animation: 'slide_from_right' }} />
+          <Stack.Screen name="settings/notifications" options={{ animation: 'slide_from_right' }} />
+          <Stack.Screen name="settings/payout" options={{ animation: 'slide_from_right' }} />
           <Stack.Screen name="premium" options={{ animation: 'slide_from_bottom' }} />
           <Stack.Screen
             name="intro"
@@ -198,7 +240,10 @@ function PushTaps() {
   useEffect(() => {
     if (!response) return;
     if (response.actionIdentifier === Notifications.DEFAULT_ACTION_IDENTIFIER) {
-      openFromPush(response.notification.request.content.data as Parameters<typeof openFromPush>[0]);
+      const data = response.notification.request.content.data;
+      // Lời nhắc check-in / giữ chuỗi → mở camera
+      if (isReminderData(data)) router.push('/camera');
+      else openFromPush(data as Parameters<typeof openFromPush>[0]);
     }
     Notifications.clearLastNotificationResponseAsync();
   }, [response]);
@@ -223,15 +268,5 @@ const styles = StyleSheet.create({
   },
   crashTitle: { color: colors.text, fontSize: 20, fontWeight: '800' },
   crashDetail: { color: colors.textMuted, fontSize: 13, textAlign: 'center' },
-  crashBtn: {
-    marginTop: 8,
-    backgroundColor: colors.accent,
-    paddingHorizontal: 28,
-    height: 48,
-    borderRadius: radius.pill,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  crashBtnText: { color: colors.onAccent, fontWeight: '800', fontSize: 16 },
-  pressed: { opacity: 0.85 },
+  crashBtn: { marginTop: 8, alignSelf: 'center' },
 });

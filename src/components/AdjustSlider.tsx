@@ -8,18 +8,20 @@ const THUMB = 26;
 
 /**
  * Thanh kéo chỉnh ảnh. min < 0: vạch giữa là 0 (kéo trái giảm, phải tăng).
- * Bấm số ở giữa để về 0.
+ * Bấm số ở giữa để về giá trị mặc định (defaultValue, thường là 0; độ mạnh bộ lọc là 100).
  */
 export function AdjustSlider({
   value,
   min,
   max = 100,
+  defaultValue = 0,
   onChange,
   label,
 }: {
   value: number;
   min: number;
   max?: number;
+  defaultValue?: number;
   onChange: (v: number) => void;
   label: string;
 }) {
@@ -41,7 +43,13 @@ export function AdjustSlider({
 
   return (
     <View style={styles.wrap}>
-      <Pressable onPress={() => onChange(0)} hitSlop={10} accessibilityLabel={`Đặt lại ${label}`} style={styles.valueBtn}>
+      <Pressable
+        onPress={() => onChange(defaultValue)}
+        hitSlop={{ top: 12, bottom: 12, left: 16, right: 16 }}
+        accessibilityRole="button"
+        accessibilityLabel={`Đặt lại ${label}`}
+        style={styles.valueBtn}
+      >
         <Text style={styles.value}>{value > 0 && min < 0 ? `+${value}` : value}</Text>
       </Pressable>
       <View
@@ -72,7 +80,7 @@ export function AdjustSlider({
 
 const styles = StyleSheet.create({
   wrap: { paddingHorizontal: 24, gap: 4 },
-  valueBtn: { alignSelf: 'center' },
+  valueBtn: { alignSelf: 'center', minWidth: 44, alignItems: 'center' },
   value: { color: colors.text, fontWeight: '800', fontSize: 15, fontVariant: ['tabular-nums'] },
   area: { height: 44, justifyContent: 'center' },
   track: {

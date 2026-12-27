@@ -44,7 +44,7 @@ Dự án làm cho vui, viết bằng **Expo (React Native)** và dùng **Supabas
   - Có Điều khoản sử dụng và Chính sách quyền riêng tư (màn đăng ký, Cài đặt).
 - **Quên mật khẩu**: mã 6 số gửi qua email (cần SMTP riêng, xem phần phát hành).
 - **Forket Premium** (Cài đặt → Forket Premium):
-  - 100 bạn bè (Free: 20). Người đã có hơn 20 bạn vẫn giữ nguyên, chỉ không thêm được bạn mới.
+  - 100 bạn bè (Free: 50). Người đã có hơn 50 bạn vẫn giữ nguyên, chỉ không thêm được bạn mới.
   - Quay video tối đa 10 giây ở camera check-in. Bảng tin tự phát video đang hiện, bấm để bật tiếng.
   - Chỉnh ảnh sau khi chụp (Skia), kiểu Instagram:
     - Tab **Bộ lọc**: 8 bộ lọc màu, kéo thanh để chỉnh độ mạnh.

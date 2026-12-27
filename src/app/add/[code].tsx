@@ -1,9 +1,10 @@
 import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, StyleSheet, View } from 'react-native';
 
 import { Text } from '@/components/AppText';
-import { colors, radius } from '@/constants/theme';
+import { Button } from '@/components/ui/Button';
+import { colors } from '@/constants/theme';
 import { useAuth } from '@/lib/auth';
 import { pageMeta } from '@/lib/pageMeta';
 import { rememberInvite } from '@/lib/pendingInvite';
@@ -35,7 +36,7 @@ export default function AddByCodeScreen() {
       .then((user) => {
         if (cancelled) return;
         if (user) router.replace({ pathname: '/user/[id]', params: { id: user.id } });
-        else setError('Mã kết bạn này không còn dùng được.');
+        else setError('Mã không còn dùng được');
       })
       .catch((e) => {
         if (!cancelled) setError(e?.message ?? String(e));
@@ -50,9 +51,7 @@ export default function AddByCodeScreen() {
       {error ? (
         <>
           <Text style={styles.text}>{error}</Text>
-          <Pressable style={styles.btn} onPress={() => router.replace('/')}>
-            <Text style={styles.btnText}>Về trang chính</Text>
-          </Pressable>
+          <Button label="Về trang chính" onPress={() => router.replace('/')} style={styles.btn} />
         </>
       ) : (
         <ActivityIndicator color={colors.accent} />
@@ -64,6 +63,5 @@ export default function AddByCodeScreen() {
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.bg, alignItems: 'center', justifyContent: 'center', gap: 16, padding: 32 },
   text: { color: colors.textMuted, fontSize: 15, textAlign: 'center' },
-  btn: { backgroundColor: colors.accent, paddingHorizontal: 22, paddingVertical: 12, borderRadius: radius.pill },
-  btnText: { color: colors.onAccent, fontWeight: '800' },
+  btn: { alignSelf: 'center' },
 });

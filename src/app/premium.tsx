@@ -7,13 +7,22 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Text } from '@/components/AppText';
 import { ScreenHeader } from '@/components/SettingsUI';
+import { Button } from '@/components/ui/Button';
+import { EmptyState } from '@/components/ui/EmptyState';
 import { colors, radius, statusBarStyle } from '@/constants/theme';
 import { appAlert } from '@/lib/appAlert';
-import { useAuth } from '@/lib/auth';
-import { DEFAULT_PLANS, PLAN_PRICES, type Plan, type PlanId } from '@/lib/payments';
+import { fetchMyProfile, useAuth } from '@/lib/auth';
+import { DEFAULT_PLANS, type Plan, type PlanId } from '@/lib/payments';
 import { isPremiumUntil, PREMIUM_FRIEND_LIMIT, usePremium } from '@/lib/premium';
-import { buyPlan, CAN_RESTORE, loadPlans, PAYMENTS_ENABLED, restorePlan } from '@/lib/purchases';
-import { supabase } from '@/lib/supabase';
+import {
+  buyPlan,
+  CAN_MANAGE,
+  CAN_RESTORE,
+  loadPlans,
+  manageSubscription,
+  PAYMENTS_ENABLED,
+  restorePlan,
+} from '@/lib/purchases';
 
 type IconName = ComponentProps<typeof Ionicons>['name'];
 
@@ -24,14 +33,25 @@ const PERKS: { icon: IconName; title: string }[] = [
   { icon: 'image', title: 'Ảnh HD' },
 ];
 
-const YEAR_SAVING = Math.round((1 - PLAN_PRICES.year / (PLAN_PRICES.month * 12)) * 100);
 const IS_WEB = Platform.OS === 'web';
 
-/** Thanh toán xong, webhook cần vài giây để cập nhật hồ sơ → hỏi lại tối đa ~30 giây */
-async function waitForPremium(userId: string) {
-  for (let i = 0; i < 15; i++) {
-    const { data } = await supabase.from('profiles').select('premium_until').eq('id', userId).maybeSingle();
-    if (isPremiumUntil((data as { premium_until?: string | null } | null)?.premium_until)) return true;
+/** Gói năm rẻ hơn 12 tháng lẻ bao nhiêu % (tính từ giá thật của store; không rõ giá → 0, không hiện) */
+function yearSaving(plans: Plan[]) {
+  const month = plans.find((p) => p.id === 'month')?.amount;
+  const year = plans.find((p) => p.id === 'year')?.amount;
+  if (!month || !year) return 0;
+  return Math.round((1 - year / (month * 12)) * 100);
+}
+
+/** Thanh toán xong, webhook cần vài giây để cập nhật hồ sơ → hỏi lại tối đa ~30 giây (rời màn thì dừng) */
+async function waitForPremium(userId: string, isActive: () => boolean) {
+  for (let i = 0; i < 15 && isActive(); i++) {
+    try {
+      const p = await fetchMyProfile(userId);
+      if (isPremiumUntil(p?.premium_until)) return true;
+    } catch {
+      // mạng chập chờn → hỏi lại lượt sau
+    }
     await new Promise((r) => setTimeout(r, 2000));
   }
   return false;
@@ -44,32 +64,61 @@ export default function PremiumScreen() {
   const { premium, until } = usePremium();
   const params = useLocalSearchParams<{ status?: string; cancel?: string }>();
 
-  const [plans, setPlans] = useState<Plan[]>(DEFAULT_PLANS);
+  // App: chỉ hiện giá lấy từ store (chưa tải xong = null). Web: bảng giá VietQR.
+  const [plans, setPlans] = useState<Plan[] | null>(IS_WEB ? DEFAULT_PLANS : null);
+  const [plansError, setPlansError] = useState(false);
+  const [reload, setReload] = useState(0);
   const [selected, setSelected] = useState<PlanId>('year');
   const [busy, setBusy] = useState<'buy' | 'restore' | 'confirm' | null>(null);
   const confirming = useRef(false);
+  const mounted = useRef(true);
 
   useEffect(() => {
-    if (!userId || premium) return;
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+
+  // Web cho gia hạn thêm khi còn Premium; app thì store tự gia hạn
+  const showPlans = PAYMENTS_ENABLED && (!premium || IS_WEB);
+
+  useEffect(() => {
+    if (!userId || !showPlans) return;
     let cancelled = false;
     loadPlans(userId)
       .then((list) => {
-        if (!cancelled && list.length) setPlans(list);
+        if (cancelled) return;
+        if (!list.length) {
+          setPlansError(true);
+          return;
+        }
+        setPlans(list);
+        // Store chỉ có 1 trong 2 gói → chọn gói đang có
+        setSelected((s) => (list.some((p) => p.id === s) ? s : list[0].id));
       })
-      .catch(() => {});
+      .catch(() => {
+        if (!cancelled) setPlansError(true);
+      });
     return () => {
       cancelled = true;
     };
-  }, [userId, premium]);
+  }, [userId, showPlans, reload]);
+
+  const retryPlans = () => {
+    setPlansError(false);
+    setReload((n) => n + 1);
+  };
 
   const confirm = useCallback(async () => {
     if (!userId || confirming.current) return;
     confirming.current = true;
     setBusy('confirm');
-    const ok = await waitForPremium(userId);
+    const ok = await waitForPremium(userId, () => mounted.current);
     await refreshProfile();
-    setBusy(null);
     confirming.current = false;
+    if (!mounted.current) return;
+    setBusy(null);
     if (!ok) appAlert('Premium sẽ bật sau vài phút');
   }, [userId, refreshProfile]);
 
@@ -81,11 +130,13 @@ export default function PremiumScreen() {
     }
   }, [params.status, params.cancel, confirm]);
 
+  const selectedPlan = plans?.find((p) => p.id === selected) ?? plans?.[0];
+
   const buy = async () => {
-    if (!userId || busy) return;
+    if (!userId || busy || !selectedPlan) return;
     setBusy('buy');
     try {
-      const result = await buyPlan(userId, selected);
+      const result = await buyPlan(userId, selectedPlan.id);
       setBusy(null);
       if (result === 'done') await confirm();
     } catch (e) {
@@ -108,9 +159,71 @@ export default function PremiumScreen() {
     }
   };
 
-  // Web cho gia hạn thêm khi còn Premium; app thì store tự gia hạn
-  const showPlans = PAYMENTS_ENABLED && (!premium || IS_WEB);
-  const selectedPlan = plans.find((p) => p.id === selected) ?? plans[0];
+  const manage = () => {
+    if (userId) manageSubscription(userId).catch(() => appAlert('Không mở được trang quản lý gói'));
+  };
+
+  const saving = plans ? yearSaving(plans) : 0;
+  const trial = !premium ? selectedPlan?.trial : undefined;
+
+  const renderPlans = () => {
+    if (plansError) {
+      return (
+        <EmptyState
+          compact
+          icon="cloud-offline-outline"
+          title="Không tải được gói"
+          action={{ label: 'Thử lại', icon: 'refresh', onPress: retryPlans }}
+        />
+      );
+    }
+    if (!plans || !selectedPlan) return <ActivityIndicator color={colors.accent} style={styles.plansLoader} />;
+    return (
+      <>
+        <View style={styles.plans} accessibilityRole="radiogroup">
+          {plans.map((p) => {
+            const on = p.id === selectedPlan.id;
+            return (
+              <Pressable
+                key={p.id}
+                onPress={() => setSelected(p.id)}
+                style={[styles.plan, on && styles.planOn]}
+                accessibilityRole="radio"
+                accessibilityState={{ checked: on }}
+                accessibilityLabel={`${p.title}, ${p.price}`}
+              >
+                {p.id === 'year' && saving > 0 && (
+                  <View style={styles.saving}>
+                    <Text style={styles.savingText}>-{saving}%</Text>
+                  </View>
+                )}
+                <Text style={styles.planTitle}>{p.title}</Text>
+                <Text style={styles.planPrice}>{p.price}</Text>
+                {p.perMonth && <Text style={styles.planSub}>≈ {p.perMonth}/tháng</Text>}
+              </Pressable>
+            );
+          })}
+        </View>
+
+        <Button
+          label={trial ? `Dùng thử ${trial} miễn phí` : `${premium ? 'Gia hạn' : 'Mua'} · ${selectedPlan.price}`}
+          size="lg"
+          full
+          loading={busy === 'buy'}
+          disabled={!!busy}
+          onPress={buy}
+        />
+
+        {!IS_WEB && (
+          <Text style={styles.fine}>
+            {trial
+              ? `Sau ${trial} dùng thử: ${selectedPlan.price}, tự gia hạn, huỷ bất cứ lúc nào trong cài đặt của store.`
+              : 'Tự gia hạn, huỷ bất cứ lúc nào trong cài đặt của store.'}
+          </Text>
+        )}
+      </>
+    );
+  };
 
   return (
     <View style={[styles.screen, { paddingTop: insets.top + 8 }]}>
@@ -151,69 +264,22 @@ export default function PremiumScreen() {
             <Text style={styles.activeText}>Đang xác nhận</Text>
           </View>
         ) : showPlans ? (
-          <>
-            <View style={styles.plans} accessibilityRole="radiogroup">
-              {plans.map((p) => {
-                const on = p.id === selected;
-                return (
-                  <Pressable
-                    key={p.id}
-                    onPress={() => setSelected(p.id)}
-                    style={[styles.plan, on && styles.planOn]}
-                    accessibilityRole="radio"
-                    accessibilityState={{ checked: on }}
-                    accessibilityLabel={`${p.title}, ${p.price}`}
-                  >
-                    {p.id === 'year' && YEAR_SAVING > 0 && (
-                      <View style={styles.saving}>
-                        <Text style={styles.savingText}>-{YEAR_SAVING}%</Text>
-                      </View>
-                    )}
-                    <Text style={styles.planTitle}>{p.title}</Text>
-                    <Text style={styles.planPrice}>{p.price}</Text>
-                    {p.perMonth && <Text style={styles.planSub}>≈ {p.perMonth}/tháng</Text>}
-                  </Pressable>
-                );
-              })}
-            </View>
-
-            <Pressable
-              style={({ pressed }) => [styles.buy, (pressed || !!busy) && styles.buyPressed]}
-              onPress={buy}
-              disabled={!!busy}
-              accessibilityRole="button"
-              accessibilityState={{ disabled: !!busy, busy: busy === 'buy' }}
-            >
-              {busy === 'buy' ? (
-                <ActivityIndicator color={colors.onAccent} />
-              ) : (
-                <Text style={styles.buyText}>
-                  {selectedPlan?.trial && !premium
-                    ? `Dùng thử ${selectedPlan.trial} miễn phí`
-                    : `${premium ? 'Gia hạn' : 'Mua'} · ${selectedPlan?.price}`}
-                </Text>
-              )}
-            </Pressable>
-
-            {!IS_WEB && (
-              <Text style={styles.fine}>
-                {selectedPlan?.trial && !premium
-                  ? `Sau ${selectedPlan.trial} dùng thử: ${selectedPlan.price}, tự gia hạn, huỷ bất cứ lúc nào trong cài đặt của store.`
-                  : 'Tự gia hạn, huỷ bất cứ lúc nào trong cài đặt của store.'}
-              </Text>
-            )}
-          </>
+          renderPlans()
+        ) : !premium ? (
+          <Button label="Sắp mở bán" size="lg" full disabled onPress={() => {}} />
         ) : (
-          !premium && (
-            <View style={[styles.buy, styles.buyDisabled]} accessibilityRole="button" accessibilityState={{ disabled: true }}>
-              <Text style={styles.buyText}>Sắp mở bán</Text>
-            </View>
-          )
+          CAN_MANAGE && <Button label="Quản lý gói" variant="secondary" size="lg" full onPress={manage} />
         )}
 
         <View style={styles.links}>
           {CAN_RESTORE && PAYMENTS_ENABLED && (
-            <Pressable onPress={restore} disabled={!!busy} hitSlop={10} accessibilityRole="button">
+            <Pressable
+              onPress={restore}
+              disabled={!!busy}
+              style={styles.linkBox}
+              accessibilityRole="button"
+              accessibilityState={{ disabled: !!busy, busy: busy === 'restore' }}
+            >
               {busy === 'restore' ? (
                 <ActivityIndicator size="small" color={colors.textMuted} />
               ) : (
@@ -221,10 +287,10 @@ export default function PremiumScreen() {
               )}
             </Pressable>
           )}
-          <Pressable onPress={() => router.push('/legal/terms')} hitSlop={10} accessibilityRole="link">
+          <Pressable onPress={() => router.push('/legal/terms')} style={styles.linkBox} accessibilityRole="link">
             <Text style={styles.link}>Điều khoản</Text>
           </Pressable>
-          <Pressable onPress={() => router.push('/legal/privacy')} hitSlop={10} accessibilityRole="link">
+          <Pressable onPress={() => router.push('/legal/privacy')} style={styles.linkBox} accessibilityRole="link">
             <Text style={styles.link}>Quyền riêng tư</Text>
           </Pressable>
         </View>
@@ -271,6 +337,7 @@ const styles = StyleSheet.create({
     paddingVertical: 14,
   },
   activeText: { color: colors.text, fontWeight: '700', fontSize: 15 },
+  plansLoader: { paddingVertical: 40 },
   plans: { flexDirection: 'row', gap: 12 },
   plan: {
     flex: 1,
@@ -297,17 +364,8 @@ const styles = StyleSheet.create({
     backgroundColor: colors.accent,
   },
   savingText: { color: colors.onAccent, fontWeight: '800', fontSize: 12 },
-  buy: {
-    height: 54,
-    borderRadius: radius.pill,
-    backgroundColor: colors.accent,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  buyPressed: { opacity: 0.85 },
-  buyDisabled: { opacity: 0.5 },
-  buyText: { color: colors.onAccent, fontWeight: '800', fontSize: 16 },
   fine: { color: colors.textMuted, fontSize: 12, textAlign: 'center', marginTop: -8 },
-  links: { flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 20, minHeight: 24 },
+  links: { flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 4 },
+  linkBox: { minHeight: 44, paddingHorizontal: 10, alignItems: 'center', justifyContent: 'center' },
   link: { color: colors.textMuted, fontSize: 13, fontWeight: '600' },
 });

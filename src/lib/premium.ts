@@ -4,10 +4,11 @@ import { PREMIUM_UPSELL } from '../constants/app';
 import { appAlert } from './appAlert';
 import { useAuth } from './auth';
 
-export const FREE_FRIEND_LIMIT = 20;
+export const FREE_FRIEND_LIMIT = 50;
 export const PREMIUM_FRIEND_LIMIT = 100;
 /** Video tối đa (giây) */
 export const MAX_VIDEO_SECONDS = 10;
+const PREMIUM_REQUIRED_TITLE = 'Tính năng dành cho Premium';
 
 export function isPremiumUntil(premiumUntil: string | null | undefined) {
   return !!premiumUntil && new Date(premiumUntil).getTime() > Date.now();
@@ -52,7 +53,9 @@ export function handlePremiumError(e: unknown): boolean {
     return true;
   }
   if (hint === 'premium_required') {
-    askPremium('Forket Premium');
+    // Đang ẩn lời mời mua (askPremium không hiện gì) → vẫn báo để người dùng biết vì sao không được
+    if (PREMIUM_UPSELL) askPremium(PREMIUM_REQUIRED_TITLE);
+    else appAlert(PREMIUM_REQUIRED_TITLE);
     return true;
   }
   return false;

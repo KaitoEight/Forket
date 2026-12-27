@@ -1,12 +1,23 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { router, useFocusEffect } from 'expo-router';
+import { router, useFocusEffect, useScrollToTop } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import { useCallback, useState } from 'react';
-import { ActivityIndicator, FlatList, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { memo, useCallback, useRef, useState } from 'react';
+import {
+  ActivityIndicator,
+  AppState,
+  FlatList,
+  Pressable,
+  RefreshControl,
+  ScrollView,
+  StyleSheet,
+  View,
+  type ListRenderItemInfo,
+} from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Text } from '@/components/AppText';
 import { Avatar } from '@/components/Avatar';
+import { askMuteDuration } from '@/components/chat/muteOptions';
 import { GroupAvatar } from '@/components/GroupAvatar';
 import { IconButton } from '@/components/IconButton';
 import { TabHeader } from '@/components/TabHeader';
@@ -14,19 +25,38 @@ import { EmptyState } from '@/components/ui/EmptyState';
 import { colors, radius, shadowSm, statusBarStyle, type } from '@/constants/theme';
 import { useAuth } from '@/lib/auth';
 import { daysFromToday, formatInviteTime } from '@/lib/inviteTime';
+import { cancelInviteReminder } from '@/lib/push';
 import {
+  chatErrorTitle,
   fetchConversations,
   fetchUpcomingInvites,
   getDirectConversation,
+  hasChatFeature,
+  isMutedUntil,
   onConversationRead,
   previewText,
+  setConversationMute,
+  setConversationPin,
+  subscribeToMessageUpdates,
   subscribeToMessages,
   subscribeToVotes,
   type Conversation,
   type UpcomingInvite,
 } from '@/services/chatService';
 import { timeAgo } from '@/services/postService';
-import { appAlert } from '@/lib/appAlert';
+import { appAlert, type AppAlertButton } from '@/lib/appAlert';
+
+/** Tin đến dồn dập (nhóm đông) → gom lại, tải lại danh sách tối đa 1 lần mỗi khoảng này */
+const RELOAD_GAP_MS = 600;
+/** "Kèo sắp tới": tải lại khi các sự kiện (lời rủ mới, vote) đã ngớt chừng này */
+const UPCOMING_DEBOUNCE_MS = 1000;
+
+/** Cuộc trò chuyện đã ghim lên đầu (giữ nguyên thứ tự trong từng phần) */
+function pinnedFirst(list: Conversation[]) {
+  return [...list.filter((c) => c.pinned_at), ...list.filter((c) => !c.pinned_at)];
+}
+
+const keyOf = (c: Conversation) => c.conversation_id ?? `friend-${c.other_id}`;
 
 export default function ChatListScreen() {
   const insets = useSafeAreaInsets();
@@ -35,48 +65,129 @@ export default function ChatListScreen() {
   const [items, setItems] = useState<Conversation[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
   const [opening, setOpening] = useState<string | null>(null);
   const [upcoming, setUpcoming] = useState<UpcomingInvite[]>([]);
+  // Số thứ tự lần tải: kết quả của lần tải cũ về muộn thì bỏ (không đè lên dữ liệu mới hơn)
+  const listSeq = useRef(0);
+  const upcomingSeq = useRef(0);
+  const upcomingIds = useRef(new Set<string>());
+  const timers = useRef<{ list?: ReturnType<typeof setTimeout>; upcoming?: ReturnType<typeof setTimeout> }>({});
+  // Bấm lại tab "Tin nhắn" → cuộn lên đầu
+  const listRef = useRef<FlatList<Conversation>>(null);
+  useScrollToTop(listRef);
 
-  // Tải lại mỗi khi quay về màn này (VD: vừa đọc xong 1 cuộc trò chuyện) + khi có tin mới / vote mới
+  const load = useCallback(() => {
+    const seq = ++listSeq.current;
+    return fetchConversations()
+      .then((data) => {
+        if (seq !== listSeq.current) return;
+        setItems(data);
+        setError(null);
+      })
+      .catch((e) => {
+        if (seq === listSeq.current) setError(e?.message ?? String(e));
+      })
+      .finally(() => {
+        if (seq === listSeq.current) setLoading(false);
+      });
+  }, []);
+
+  const loadUpcoming = useCallback(() => {
+    const seq = ++upcomingSeq.current;
+    fetchUpcomingInvites()
+      .then((data) => {
+        if (seq !== upcomingSeq.current) return;
+        upcomingIds.current = new Set(data.map((u) => u.id));
+        setUpcoming(data);
+      })
+      .catch(() => {});
+  }, []);
+
+  // Gom nhiều sự kiện liền nhau thành 1 lần tải
+  const scheduleLoad = useCallback(() => {
+    const t = timers.current;
+    if (t.list) return;
+    t.list = setTimeout(() => {
+      t.list = undefined;
+      load();
+    }, RELOAD_GAP_MS);
+  }, [load]);
+
+  // Debounce: mỗi sự kiện mới dời lần tải thêm ~1 giây (vote dồn dập chỉ tải 1 lần)
+  const scheduleUpcoming = useCallback(() => {
+    const t = timers.current;
+    clearTimeout(t.upcoming);
+    t.upcoming = setTimeout(() => {
+      t.upcoming = undefined;
+      loadUpcoming();
+    }, UPCOMING_DEBOUNCE_MS);
+  }, [loadUpcoming]);
+
+  // Tải lại mỗi khi quay về màn này (VD: vừa đọc xong 1 cuộc trò chuyện), khi app quay lại, khi mạng nối lại,
+  // khi có tin mới (gom lại); "Kèo sắp tới" chỉ tải lại khi có lời rủ mới / vote của kèo đang hiện
   useFocusEffect(
     useCallback(() => {
       if (!meId) return;
-      let active = true;
-      const loadUpcoming = () =>
-        fetchUpcomingInvites()
-          .then((data) => active && setUpcoming(data))
-          .catch(() => {});
-      const load = () => {
+      const t = timers.current;
+      const reloadAll = () => {
+        load();
         loadUpcoming();
-        return fetchConversations()
-          .then((data) => {
-            if (!active) return;
-            setItems(data);
-            setError(null);
-          })
-          .catch((e) => active && setError(e?.message ?? String(e)))
-          .finally(() => active && setLoading(false));
       };
-      load();
-      const unsubscribe = subscribeToMessages(() => load());
-      const unsubVotes = subscribeToVotes(() => loadUpcoming());
+      reloadAll();
+      const unsubscribe = subscribeToMessages((_id, _conv, _sender, kind) => {
+        scheduleLoad();
+        if (kind === 'invite') scheduleUpcoming();
+      }, reloadAll);
+      const unsubVotes = subscribeToVotes((messageId) => {
+        if (!messageId || upcomingIds.current.has(messageId)) scheduleUpcoming();
+      });
+      // Tin bị thu hồi → dòng xem trước đổi thành "Tin nhắn đã thu hồi"; lời rủ bị thu hồi → bỏ lời nhắc giờ hẹn,
+      // bỏ khỏi "Kèo sắp tới"
+      const unsubUpdates = subscribeToMessageUpdates((id, _conv, deletedAt) => {
+        if (!deletedAt) return;
+        scheduleLoad();
+        void cancelInviteReminder(id);
+        if (upcomingIds.current.has(id)) scheduleUpcoming();
+      });
       // Thoát khung chat: lệnh "đã đọc" có thể xong SAU lần tải lại ở trên → xoá số chưa đọc + tải lại
       const unsubRead = onConversationRead((conversationId) => {
-        if (!active) return;
         setItems((prev) => prev.map((c) => (c.conversation_id === conversationId ? { ...c, unread: 0 } : c)));
-        load();
+        scheduleLoad();
+      });
+      // Realtime không gửi bù tin đến lúc app ở nền → quay lại app thì tải lại
+      let lastState = AppState.currentState;
+      const appState = AppState.addEventListener('change', (state) => {
+        if (state === 'active' && lastState === 'background') reloadAll();
+        lastState = state;
       });
       return () => {
-        active = false;
         unsubscribe();
         unsubVotes();
+        unsubUpdates();
         unsubRead();
+        appState.remove();
+        clearTimeout(t.list);
+        clearTimeout(t.upcoming);
+        t.list = undefined;
+        t.upcoming = undefined;
       };
-    }, [meId])
+    }, [meId, load, loadUpcoming, scheduleLoad, scheduleUpcoming])
   );
 
-  const open = async (c: Conversation) => {
+  const refresh = async () => {
+    setRefreshing(true);
+    loadUpcoming();
+    await load();
+    setRefreshing(false);
+  };
+
+  const retry = () => {
+    setLoading(true);
+    void load();
+  };
+
+  const open = useCallback(async (c: Conversation) => {
     if (c.conversation_id) {
       router.push({ pathname: '/chat/[id]', params: { id: c.conversation_id } });
       return;
@@ -88,11 +199,91 @@ export default function ChatListScreen() {
       const id = await getDirectConversation(c.other_id);
       router.push({ pathname: '/chat/[id]', params: { id } });
     } catch (e: any) {
-      appAlert('Không mở được chat', e?.message ?? String(e));
+      console.warn('Không mở được chat:', e?.message ?? e);
+      appAlert('Không mở được chat');
     } finally {
       setOpening(null);
     }
-  };
+  }, []);
+
+  /** Ghim / bỏ ghim: đổi ngay trên màn hình, xong thì tải lại theo thứ tự của server */
+  const togglePin = useCallback(
+    async (c: Conversation) => {
+      const id = c.conversation_id;
+      if (!id) return;
+      const pinned = !c.pinned_at;
+      const at = pinned ? new Date().toISOString() : null;
+      setItems((prev) => pinnedFirst(prev.map((x) => (x.conversation_id === id ? { ...x, pinned_at: at } : x))));
+      try {
+        await setConversationPin(id, pinned);
+      } catch (e) {
+        const title = chatErrorTitle(e, pinned ? 'Không ghim được' : 'Không bỏ ghim được');
+        if (title) appAlert(title);
+      }
+      void load();
+    },
+    [load]
+  );
+
+  /** Tắt thông báo đến `until` / bật lại (null) */
+  const changeMute = useCallback(async (c: Conversation, until: Date | 'infinity' | null) => {
+    const id = c.conversation_id;
+    if (!id) return;
+    const value = until === null ? null : until === 'infinity' ? 'infinity' : until.toISOString();
+    const patch = (muted_until: string | null, muted: boolean) =>
+      setItems((prev) => prev.map((x) => (x.conversation_id === id ? { ...x, muted_until, muted } : x)));
+    patch(value, value !== null);
+    try {
+      await setConversationMute(id, until);
+    } catch (e) {
+      patch(c.muted_until, c.muted);
+      const title = chatErrorTitle(e, 'Không đổi được');
+      if (title) appAlert(title);
+    }
+  }, []);
+
+  /** Giữ lâu 1 cuộc trò chuyện: ghim, tắt / bật thông báo */
+  const openMenu = useCallback(
+    (c: Conversation) => {
+      if (!c.conversation_id) return;
+      const buttons: AppAlertButton[] = [];
+      if (hasChatFeature('pin')) {
+        buttons.push({
+          text: c.pinned_at ? 'Bỏ ghim' : 'Ghim',
+          icon: c.pinned_at ? 'pin' : 'pin-outline',
+          onPress: () => void togglePin(c),
+        });
+      }
+      if (hasChatFeature('mute')) {
+        buttons.push(
+          isMutedUntil(c.muted_until)
+            ? { text: 'Bật thông báo', icon: 'notifications-outline', onPress: () => void changeMute(c, null) }
+            : {
+                text: 'Tắt thông báo',
+                icon: 'notifications-off-outline',
+                onPress: () => askMuteDuration('Tắt thông báo', (until) => void changeMute(c, until)),
+              }
+        );
+      }
+      if (buttons.length === 0) return;
+      appAlert(c.title, undefined, [...buttons, { text: 'Đóng', style: 'cancel' }]);
+    },
+    [togglePin, changeMute]
+  );
+
+  const renderItem = useCallback(
+    ({ item }: ListRenderItemInfo<Conversation>) => (
+      <ConversationRow
+        item={item}
+        meId={meId}
+        // Chỉ dòng bạn bè (chưa có cuộc trò chuyện) mới có trạng thái "đang mở"; nhóm có other_id = null
+        opening={!!item.other_id && opening === item.other_id}
+        onOpen={open}
+        onMenu={openMenu}
+      />
+    ),
+    [meId, opening, open, openMenu]
+  );
 
   return (
     <View style={[styles.screen, { paddingTop: insets.top + 8 }]}>
@@ -107,10 +298,16 @@ export default function ChatListScreen() {
         }
       />
 
-      {loading ? (
+      {loading && items.length === 0 ? (
         <ActivityIndicator color={colors.text} style={styles.loader} />
-      ) : error ? (
-        <EmptyState icon="cloud-offline-outline" tone="danger" title={`Không tải được: ${error}`} />
+      ) : error && items.length === 0 ? (
+        // Chỉ thay cả màn khi chưa có gì; đã có danh sách thì giữ bản cũ (lần tải nền lỗi không xoá mất)
+        <EmptyState
+          icon="cloud-offline-outline"
+          tone="danger"
+          title="Không tải được"
+          action={{ label: 'Thử lại', icon: 'refresh', onPress: retry }}
+        />
       ) : items.length === 0 ? (
         <EmptyState
           icon="chatbubbles-outline"
@@ -119,71 +316,99 @@ export default function ChatListScreen() {
         />
       ) : (
         <FlatList
+          ref={listRef}
           data={items}
-          keyExtractor={(c) => c.conversation_id ?? `friend-${c.other_id}`}
+          keyExtractor={keyOf}
           contentContainerStyle={{ paddingBottom: 16 }}
+          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.accent} />}
           ListHeaderComponent={
             upcoming.length > 0 ? <UpcomingPlans invites={upcoming} conversations={items} /> : undefined
           }
-          renderItem={({ item }) => {
-            const unread = item.unread > 0;
-            // Chỉ dòng bạn bè (chưa có cuộc trò chuyện) mới có trạng thái "đang mở"; nhóm có other_id = null
-            const isOpening = !!item.other_id && opening === item.other_id;
-            const fromMe = item.last_sender_id === meId;
-            const prefix = !item.last_at
-              ? ''
-              : fromMe
-                ? 'Bạn: '
-                : item.is_group && item.last_sender_name
-                  ? `${item.last_sender_name}: `
-                  : '';
-            return (
-              <Pressable
-                style={({ pressed }) => [styles.row, pressed && styles.rowPressed]}
-                onPress={() => open(item)}
-                disabled={isOpening}
-                accessibilityRole="button"
-                accessibilityLabel={unread ? `${item.title}, ${item.unread} tin chưa đọc` : item.title}
-              >
-                {item.is_group ? (
-                  <GroupAvatar uri={item.other_avatar_url} size={52} />
-                ) : (
-                  <Avatar
-                    name={item.title}
-                    seed={item.other_username ?? item.title}
-                    uri={item.other_avatar_url}
-                    size={52}
-                  />
-                )}
-                <View style={styles.flex}>
-                  <View style={styles.rowTop}>
-                    <Text style={styles.name} numberOfLines={1}>
-                      {item.title}
-                    </Text>
-                    {item.last_at && (
-                      <Text style={[styles.time, unread && styles.timeUnread]}>{timeAgo(item.last_at)}</Text>
-                    )}
-                  </View>
-                  <View style={styles.rowTop}>
-                    <Text style={[styles.preview, unread && styles.previewUnread]} numberOfLines={1}>
-                      {item.is_group && !item.last_at ? 'Nhóm mới' : `${prefix}${previewText(item)}`}
-                    </Text>
-                    {isOpening && <ActivityIndicator size="small" color={colors.accent} />}
-                    {unread && (
-                      <View style={styles.unread}>
-                        <Text style={styles.unreadText}>{item.unread > 9 ? '9+' : item.unread}</Text>
-                      </View>
-                    )}
-                  </View>
-                </View>
-              </Pressable>
-            );
-          }}
+          renderItem={renderItem}
         />
       )}
     </View>
   );
 }
+
+/** 1 dòng cuộc trò chuyện. memo: tải lại danh sách chỉ vẽ lại những dòng có đổi */
+const ConversationRow = memo(function ConversationRow({
+  item,
+  meId,
+  opening,
+  onOpen,
+  onMenu,
+}: {
+  item: Conversation;
+  meId: string | undefined;
+  opening: boolean;
+  onOpen: (c: Conversation) => void;
+  onMenu: (c: Conversation) => void;
+}) {
+  const unread = item.unread > 0;
+  // Đã tắt thông báo: vẫn giữ số tin chưa đọc nhưng không tô đậm / tô màu
+  const loud = unread && !item.muted;
+  const fromMe = item.last_sender_id === meId;
+  const prefix = !item.last_at
+    ? ''
+    : fromMe
+      ? 'Bạn: '
+      : item.is_group && item.last_sender_name
+        ? `${item.last_sender_name}: `
+        : '';
+  const label = [
+    item.title,
+    item.pinned_at ? 'đã ghim' : null,
+    item.muted ? 'đã tắt thông báo' : null,
+    unread ? `${item.unread} tin chưa đọc` : null,
+  ]
+    .filter(Boolean)
+    .join(', ');
+  return (
+    <Pressable
+      style={({ pressed }) => [styles.row, pressed && styles.rowPressed]}
+      onPress={() => onOpen(item)}
+      onLongPress={item.conversation_id ? () => onMenu(item) : undefined}
+      delayLongPress={350}
+      disabled={opening}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      accessibilityState={{ busy: opening }}
+    >
+      {item.is_group ? (
+        <GroupAvatar uri={item.other_avatar_url} size={52} />
+      ) : (
+        <Avatar name={item.title} seed={item.other_username ?? item.title} uri={item.other_avatar_url} size={52} />
+      )}
+      <View style={styles.flex}>
+        <View style={styles.rowTop}>
+          <Text style={styles.name} numberOfLines={1}>
+            {item.title}
+          </Text>
+          {item.muted && <Ionicons name="notifications-off" size={14} color={colors.textMuted} />}
+          {!!item.pinned_at && <Ionicons name="pin" size={14} color={colors.caramel} />}
+          {item.last_at && <Text style={[styles.time, loud && styles.timeUnread]}>{timeAgo(item.last_at)}</Text>}
+        </View>
+        <View style={styles.rowTop}>
+          <Text
+            style={[styles.preview, loud && styles.previewUnread, item.last_deleted && styles.previewDeleted]}
+            numberOfLines={1}
+          >
+            {item.is_group && !item.last_at ? 'Nhóm mới' : `${prefix}${previewText(item)}`}
+          </Text>
+          {opening && <ActivityIndicator size="small" color={colors.accent} />}
+          {unread && (
+            <View style={[styles.unread, item.muted && styles.unreadMuted]}>
+              <Text style={[styles.unreadText, item.muted && styles.unreadTextMuted]}>
+                {item.unread > 9 ? '9+' : item.unread}
+              </Text>
+            </View>
+          )}
+        </View>
+      </View>
+    </Pressable>
+  );
+});
 
 /** Dải "Kèo sắp tới": lời rủ có giờ hẹn trong mọi nhóm / cuộc trò chuyện, gần nhất trước */
 function UpcomingPlans({ invites, conversations }: { invites: UpcomingInvite[]; conversations: Conversation[] }) {
@@ -204,6 +429,13 @@ function UpcomingPlans({ invites, conversations }: { invites: UpcomingInvite[]; 
               key={u.id}
               style={({ pressed }) => [styles.planCard, pressed && styles.planPressed]}
               onPress={() => router.push({ pathname: '/chat/[id]', params: { id: u.conversation_id } })}
+              accessibilityRole="button"
+              accessibilityLabel={[
+                u.place?.name ?? 'Đi ăn',
+                formatInviteTime(u.invite_at),
+                meta,
+                u.myChoice === 'go' ? 'Bạn đã bấm Đi' : 'Chưa chọn',
+              ].join(', ')}
             >
               <View style={styles.planTop}>
                 <Ionicons name="time-outline" size={14} color={today ? colors.accentText : colors.caramelText} />
@@ -282,6 +514,7 @@ const styles = StyleSheet.create({
   timeUnread: { color: colors.accentText, fontWeight: '700' },
   preview: { color: colors.textMuted, fontSize: 14, flex: 1 },
   previewUnread: { color: colors.text, fontWeight: '700' },
+  previewDeleted: { fontStyle: 'italic' },
   unread: {
     minWidth: 22,
     height: 22,
@@ -301,4 +534,6 @@ const styles = StyleSheet.create({
     includeFontPadding: false,
     textAlignVertical: 'center',
   },
+  unreadMuted: { backgroundColor: colors.surfaceHigh },
+  unreadTextMuted: { color: colors.textMuted },
 });

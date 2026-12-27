@@ -1,4 +1,5 @@
 import { Image } from 'expo-image';
+import { useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 
 import { Text } from '@/components/AppText';
@@ -12,11 +13,16 @@ function colorFor(seed: string) {
   return PALETTE[Math.abs(h) % PALETTE.length];
 }
 
+/** Ký tự đầu của 1 từ: Array.from tách theo ký tự thật, không cắt đôi emoji (🍜) */
+function firstChar(word: string) {
+  return Array.from(word)[0] ?? '';
+}
+
 function initials(name: string) {
   const parts = name.trim().split(/\s+/).filter(Boolean);
   if (parts.length === 0) return '?';
-  const first = parts[0][0];
-  const last = parts.length > 1 ? parts[parts.length - 1][0] : '';
+  const first = firstChar(parts[0]);
+  const last = parts.length > 1 ? firstChar(parts[parts.length - 1]) : '';
   return (first + last).toUpperCase();
 }
 
@@ -32,6 +38,9 @@ export function Avatar({
   size?: number;
   uri?: string | null;
 }) {
+  // Ảnh không tải được (đã xoá, link hỏng) → hiện chữ cái đầu. Lưu theo uri để đổi ảnh thì thử lại.
+  const [failedUri, setFailedUri] = useState<string | null>(null);
+  const src = uri && failedUri !== uri ? uri : null;
   return (
     <View
       style={[
@@ -39,8 +48,14 @@ export function Avatar({
         { width: size, height: size, borderRadius: size / 2, backgroundColor: colorFor(seed) },
       ]}
     >
-      {uri ? (
-        <Image source={{ uri }} style={StyleSheet.absoluteFill} contentFit="cover" transition={120} />
+      {src ? (
+        <Image
+          source={{ uri: src }}
+          style={StyleSheet.absoluteFill}
+          contentFit="cover"
+          transition={120}
+          onError={() => setFailedUri(src)}
+        />
       ) : (
         <Text style={[styles.text, { fontSize: size * 0.4 }]}>{initials(name)}</Text>
       )}

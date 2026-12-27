@@ -8,6 +8,7 @@ import { Chip } from '@/components/ui/Chip';
 import { colors } from '@/constants/theme';
 import { MAX_AMOUNT, formatMoney, parseAmount } from '@/lib/money';
 import type { BillItem, BillItemInput } from '@/services/chatService';
+import { friendlyError } from '@/services/placeService';
 
 export type BillPerson = { id: string; display_name: string };
 
@@ -57,20 +58,27 @@ export function BillItemSheet({ people, item, onClose, onSave, onDelete }: Props
         item_name: dish.trim() || null,
       });
       onClose();
-    } catch (e: any) {
-      setError(e?.message ?? String(e));
+    } catch (e) {
+      setError(friendlyError(e) ?? 'Không lưu được');
       setBusy(false);
     }
   };
 
+  // Xoá dòng cần bấm 2 lần (xác nhận ngay trong bảng: hộp thoại chồng lên Modal không mở được trên iOS)
+  const [confirmDelete, setConfirmDelete] = useState(false);
+
   const remove = async () => {
     if (!onDelete) return;
+    if (!confirmDelete) {
+      setConfirmDelete(true);
+      return;
+    }
     setBusy(true);
     try {
       await onDelete();
       onClose();
-    } catch (e: any) {
-      setError(e?.message ?? String(e));
+    } catch (e) {
+      setError(friendlyError(e) ?? 'Không xoá được');
       setBusy(false);
     }
   };
@@ -78,10 +86,16 @@ export function BillItemSheet({ people, item, onClose, onSave, onDelete }: Props
   return (
     <Modal visible transparent animationType="slide" onRequestClose={onClose}>
       <KeyboardAvoidingView style={styles.backdrop} behavior="padding">
-        <Pressable style={styles.flex} onPress={onClose} />
-        <View style={[styles.sheet, { paddingBottom: insets.bottom + 16 }]}>
+        <Pressable style={styles.flex} onPress={onClose} accessibilityRole="button" accessibilityLabel="Đóng" />
+        <View
+          style={[styles.sheet, { paddingBottom: insets.bottom + 16 }]}
+          accessibilityViewIsModal
+          onAccessibilityEscape={onClose}
+        >
           <View style={styles.handle} />
-          <Text style={styles.title}>{item ? 'Sửa dòng' : 'Thêm dòng'}</Text>
+          <Text style={styles.title} accessibilityRole="header">
+            {item ? 'Sửa dòng' : 'Thêm dòng'}
+          </Text>
 
           <ScrollView contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
             <Text style={styles.label}>Người ăn</Text>
@@ -132,20 +146,29 @@ export function BillItemSheet({ people, item, onClose, onSave, onDelete }: Props
           </ScrollView>
 
           <View style={styles.actions}>
-            {onDelete && (
-              <Pressable
-                style={styles.deleteBtn}
-                onPress={remove}
-                disabled={busy}
-                accessibilityRole="button"
-                accessibilityState={{ disabled: busy }}
-              >
-                <Text style={styles.deleteText}>Xoá dòng</Text>
-              </Pressable>
-            )}
+            {onDelete &&
+              (confirmDelete ? (
+                <Button label="Xoá thật?" variant="danger" size="sm" disabled={busy} onPress={remove} />
+              ) : (
+                <Pressable
+                  style={styles.deleteBtn}
+                  onPress={remove}
+                  disabled={busy}
+                  accessibilityRole="button"
+                  accessibilityLabel="Xoá dòng"
+                  accessibilityState={{ disabled: busy }}
+                >
+                  <Text style={styles.deleteText}>Xoá dòng</Text>
+                </Pressable>
+              ))}
             <View style={styles.flex} />
-            <Button label="Huỷ" variant="ghost" disabled={busy} onPress={onClose} />
-            <Button label="Lưu" loading={busy} onPress={save} />
+            <Button
+              label="Huỷ"
+              variant="ghost"
+              disabled={busy}
+              onPress={confirmDelete ? () => setConfirmDelete(false) : onClose}
+            />
+            <Button label="Lưu" loading={busy} disabled={confirmDelete} onPress={save} />
           </View>
         </View>
       </KeyboardAvoidingView>

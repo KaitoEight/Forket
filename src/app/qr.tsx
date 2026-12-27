@@ -3,31 +3,40 @@ import * as Clipboard from 'expo-clipboard';
 import { CameraView, useCameraPermissions, type BarcodeScanningResult } from 'expo-camera';
 import { router } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import { useRef, useState } from 'react';
-import { ActivityIndicator, KeyboardAvoidingView, Pressable, Share, StyleSheet, View } from 'react-native';
+import { useRef, useState, type ComponentRef } from 'react';
+import { ActivityIndicator, KeyboardAvoidingView, Platform, Pressable, Share, StyleSheet, View } from 'react-native';
 import QRCode from 'react-native-qrcode-svg';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { captureRef } from 'react-native-view-shot';
 
 import { Text, TextInput } from '@/components/AppText';
 import { Avatar } from '@/components/Avatar';
 import { ScreenHeader } from '@/components/SettingsUI';
-import { colors, radius, statusBarStyle } from '@/constants/theme';
+import { Button } from '@/components/ui/Button';
+import { SegmentedControl, type SegmentOption } from '@/components/ui/SegmentedControl';
+import { colors, lightColors, statusBarStyle } from '@/constants/theme';
 import { useRecheckOnForeground } from '@/hooks/useRecheckOnForeground';
 import { useAuth } from '@/lib/auth';
 import { mustOpenSettings, openAppSettings } from '@/lib/permissions';
+import { downloadQrPng, saveToPhotos } from '@/lib/saveToPhotos';
 import { setupError } from '@/lib/setupError';
 import { findUserByCode } from '@/services/friendService';
 import { parseGroupCode } from '@/services/chatService';
+import { friendlyError } from '@/services/placeService';
 import { friendLink, parseFriendCode, resetFriendCode } from '@/services/profileService';
 import { appAlert } from '@/lib/appAlert';
 
 type Tab = 'mine' | 'scan' | 'enter';
 
-const TAB_META: Record<Tab, { label: string; icon: React.ComponentProps<typeof Ionicons>['name'] }> = {
-  mine: { label: 'Mã của tôi', icon: 'qr-code' },
-  scan: { label: 'Quét mã', icon: 'scan' },
-  enter: { label: 'Nhập mã', icon: 'keypad' },
-};
+const TABS: readonly SegmentOption<Tab>[] = [
+  { key: 'mine', label: 'Mã của tôi', icon: 'qr-code' },
+  { key: 'scan', label: 'Quét mã', icon: 'scan' },
+  { key: 'enter', label: 'Nhập mã', icon: 'keypad' },
+];
+
+// Mã QR luôn là mô-đun tối trên nền trắng: mã đảo màu (sáng trên tối) nhiều máy quét không đọc được
+const QR_DARK = lightColors.text;
+const QR_LIGHT = '#FFFFFF';
 
 export default function QrScreen() {
   const insets = useSafeAreaInsets();
@@ -38,20 +47,7 @@ export default function QrScreen() {
       <StatusBar style={statusBarStyle} />
       <ScreenHeader title="Kết bạn bằng QR" />
 
-      <View style={styles.tabs}>
-        {(['mine', 'scan', 'enter'] as const).map((t) => (
-          <Pressable key={t} style={[styles.tab, tab === t && styles.tabActive]} onPress={() => setTab(t)}>
-            <Ionicons
-              name={TAB_META[t].icon}
-              size={16}
-              color={tab === t ? colors.onAccent : colors.textMuted}
-            />
-            <Text style={[styles.tabText, tab === t && styles.tabTextActive]}>
-              {TAB_META[t].label}
-            </Text>
-          </Pressable>
-        ))}
-      </View>
+      <SegmentedControl options={TABS} value={tab} onChange={setTab} style={styles.tabs} />
 
       {tab === 'mine' ? <MyCode /> : tab === 'scan' ? <Scanner /> : <EnterCode />}
     </View>
@@ -62,16 +58,18 @@ function MyCode() {
   const { profile, refreshProfile } = useAuth();
   const [resetting, setResetting] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const cardRef = useRef<ComponentRef<typeof View>>(null);
   const code = profile?.friend_code;
 
-  const copy = async () => {
-    if (!code) return;
+  const copyText = async (text: string) => {
     try {
-      await Clipboard.setStringAsync(code);
+      await Clipboard.setStringAsync(text);
       setCopied(true);
       setTimeout(() => setCopied(false), 1800);
     } catch (e: any) {
-      appAlert('Không copy được', e?.message ?? String(e));
+      appAlert('Không copy được', friendlyError(e));
     }
   };
 
@@ -86,11 +84,39 @@ function MyCode() {
     );
   }
 
-  const share = () =>
-    Share.share({ message: `Kết bạn với mình trên Forket nhé! Mã: ${code}\n${friendLink(code)}` });
+  // Trình duyệt không có navigator.share (VD: Firefox máy tính) → copy link thay vì không làm gì
+  const share = () => {
+    Share.share({ message: `Kết bạn với mình trên Forket nhé! Mã: ${code}\n${friendLink(code)}` }).catch(() =>
+      copyText(friendLink(code))
+    );
+  };
+
+  /** Lưu thẻ mã QR thành ảnh (web: tải file PNG) để gửi cho bạn bè */
+  const saveImage = async () => {
+    if (saving || !cardRef.current) return;
+    setSaving(true);
+    try {
+      if (Platform.OS === 'web') {
+        const ok = await downloadQrPng(cardRef.current, `forket-${profile.username}.png`, `@${profile.username} · ${code}`);
+        if (!ok) throw new Error('Không tìm thấy mã QR');
+      } else {
+        const uri = await captureRef(cardRef, { format: 'png', quality: 1, result: 'tmpfile' });
+        const result = await saveToPhotos(uri);
+        if (result === 'denied') appAlert('Chưa có quyền lưu ảnh');
+        else if (result === 'saved') {
+          setSaved(true);
+          setTimeout(() => setSaved(false), 1800);
+        }
+      }
+    } catch (e: any) {
+      appAlert('Không lưu được ảnh', friendlyError(e));
+    } finally {
+      setSaving(false);
+    }
+  };
 
   const confirmReset = () =>
-    appAlert('Đổi mã QR?', 'Mã cũ sẽ không dùng được nữa. Bạn bè hiện tại không bị ảnh hưởng.', [
+    appAlert('Đổi mã QR?', 'Mã cũ sẽ không dùng được nữa.', [
       { text: 'Thôi', style: 'cancel' },
       {
         text: 'Đổi mã',
@@ -100,7 +126,7 @@ function MyCode() {
             await resetFriendCode();
             await refreshProfile();
           } catch (e: any) {
-            appAlert('Không đổi được mã', e?.message ?? String(e));
+            appAlert('Không đổi được mã', friendlyError(e));
           } finally {
             setResetting(false);
           }
@@ -110,7 +136,7 @@ function MyCode() {
 
   return (
     <View style={styles.center}>
-      <View style={styles.qrCard}>
+      <View style={styles.qrCard} ref={cardRef} collapsable={false}>
         <View style={styles.qrUser}>
           <Avatar name={profile.display_name} seed={profile.username} uri={profile.avatar_url} size={44} />
           <View>
@@ -120,9 +146,9 @@ function MyCode() {
         </View>
         <View style={styles.qrBox}>
           {resetting ? (
-            <ActivityIndicator color={colors.accent} />
+            <ActivityIndicator color={lightColors.accent} />
           ) : (
-            <QRCode value={friendLink(code)} size={220} color={colors.text} backgroundColor={colors.surface} />
+            <QRCode value={friendLink(code)} size={220} color={QR_DARK} backgroundColor={QR_LIGHT} />
           )}
         </View>
         <View style={styles.codeRow}>
@@ -131,10 +157,10 @@ function MyCode() {
           </Text>
           <Pressable
             style={({ pressed }) => [styles.copyBtn, copied && styles.copyBtnDone, pressed && styles.copyPressed]}
-            onPress={copy}
+            onPress={() => copyText(code)}
             hitSlop={8}
             accessibilityRole="button"
-            accessibilityLabel={copied ? 'Đã copy mã' : 'Copy mã kết bạn'}
+            accessibilityLabel={copied ? 'Đã copy' : 'Copy mã kết bạn'}
           >
             <Ionicons
               name={copied ? 'checkmark' : 'copy-outline'}
@@ -143,19 +169,21 @@ function MyCode() {
             />
           </Pressable>
         </View>
-        {copied && <Text style={styles.copiedText}>Đã copy mã</Text>}
+        {copied && <Text style={styles.copiedText}>Đã copy</Text>}
       </View>
 
       <View style={styles.actions}>
-        <Pressable style={styles.primary} onPress={share}>
-          <Ionicons name="share-outline" size={18} color={colors.onAccent} />
-          <Text style={styles.primaryText}>Chia sẻ mã</Text>
-        </Pressable>
-        <Pressable style={styles.secondary} onPress={confirmReset} disabled={resetting}>
-          <Ionicons name="refresh" size={18} color={colors.text} />
-          <Text style={styles.secondaryText}>Đổi mã</Text>
-        </Pressable>
+        <Button label="Chia sẻ mã" icon="share-outline" onPress={share} />
+        <Button
+          label={saved ? 'Đã lưu' : 'Lưu ảnh'}
+          icon={saved ? 'checkmark' : 'download-outline'}
+          variant="secondary"
+          onPress={saveImage}
+          loading={saving}
+          disabled={resetting}
+        />
       </View>
+      <Button label="Đổi mã" icon="refresh" variant="ghost" onPress={confirmReset} disabled={resetting} />
     </View>
   );
 }
@@ -170,10 +198,10 @@ function EnterCode() {
   const code = parseFriendCode(text);
 
   const submit = async () => {
-    if (busy) return;
+    if (busy || !text.trim()) return;
     setError(null);
     if (!code) {
-      setError('Mã gồm 8 ký tự chữ và số, vd: K7MQ2XW9.');
+      setError('Mã không hợp lệ');
       return;
     }
     if (code === profile?.friend_code) {
@@ -215,16 +243,16 @@ function EnterCode() {
         maxLength={60}
         returnKeyType="go"
         onSubmitEditing={submit}
+        accessibilityLabel="Mã kết bạn"
       />
-      {error && <Text style={styles.error}>{error}</Text>}
+      {error && (
+        <Text style={styles.error} accessibilityLiveRegion="polite">
+          {error}
+        </Text>
+      )}
 
-      <Pressable
-        style={[styles.primary, styles.enterBtn, (!code || busy) && styles.dim]}
-        onPress={submit}
-        disabled={!code || busy}
-      >
-        {busy ? <ActivityIndicator color={colors.onAccent} /> : <Text style={styles.primaryText}>Tìm bạn</Text>}
-      </Pressable>
+      {/* Bấm được ngay khi đã gõ, để mã sai định dạng cũng có báo lỗi */}
+      <Button label="Tìm bạn" onPress={submit} loading={busy} disabled={!text.trim()} full />
     </KeyboardAvoidingView>
   );
 }
@@ -242,12 +270,17 @@ function Scanner() {
       <View style={styles.center}>
         <Ionicons name="scan" size={48} color={colors.accent} />
         <Text style={styles.muted}>Cần quyền camera để quét mã</Text>
-        <Pressable style={styles.primary} onPress={settings ? openAppSettings : requestPermission}>
-          <Text style={styles.primaryText}>{settings ? 'Mở Cài đặt' : 'Cho phép camera'}</Text>
-        </Pressable>
+        <Button
+          label={settings ? 'Mở Cài đặt' : 'Cho phép camera'}
+          icon={settings ? 'settings-outline' : 'camera'}
+          onPress={settings ? openAppSettings : requestPermission}
+        />
       </View>
     );
   }
+
+  // Nút duy nhất là nút "đóng" của hộp → đóng bằng cách nào (kể cả bấm ra ngoài trên web) cũng quét tiếp được
+  const scanAgain = [{ text: 'Quét lại', style: 'cancel' as const, onPress: () => (handled.current = false) }];
 
   const onScanned = async ({ data }: BarcodeScanningResult) => {
     if (handled.current) return;
@@ -265,14 +298,12 @@ function Scanner() {
     try {
       const user = await findUserByCode(code);
       if (!user) {
-        appAlert('Không tìm thấy', 'Mã này không còn dùng được hoặc người này không cho kết bạn với bạn.', [
-          { text: 'Quét lại', onPress: () => (handled.current = false) },
-        ]);
+        appAlert('Không tìm thấy', undefined, scanAgain);
         return;
       }
       router.replace({ pathname: '/user/[id]', params: { id: user.id } });
     } catch (e: any) {
-      appAlert('Có lỗi', e?.message ?? String(e), [{ text: 'Quét lại', onPress: () => (handled.current = false) }]);
+      appAlert('Có lỗi', friendlyError(e), scanAgain);
     } finally {
       setLooking(false);
     }
@@ -300,28 +331,7 @@ function Scanner() {
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.bg },
   flex: { flex: 1 },
-  tabs: {
-    flexDirection: 'row',
-    marginHorizontal: 16,
-    marginTop: 8,
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: radius.pill,
-    padding: 4,
-  },
-  tab: {
-    flex: 1,
-    flexDirection: 'row',
-    gap: 6,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 10,
-    borderRadius: radius.pill,
-  },
-  tabActive: { backgroundColor: colors.accent },
-  tabText: { color: colors.textMuted, fontWeight: '700' },
-  tabTextActive: { color: colors.onAccent },
+  tabs: { marginHorizontal: 16, marginTop: 8 },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 16, padding: 24 },
   muted: { color: colors.textMuted, fontSize: 14, textAlign: 'center', lineHeight: 20 },
   qrCard: {
@@ -335,7 +345,15 @@ const styles = StyleSheet.create({
   },
   qrUser: { flexDirection: 'row', alignItems: 'center', gap: 12, alignSelf: 'flex-start' },
   qrName: { color: colors.text, fontSize: 17, fontWeight: '800' },
-  qrBox: { width: 236, height: 236, alignItems: 'center', justifyContent: 'center' },
+  // Nền trắng cả ở chế độ tối → viền yên tĩnh (quiet zone) quanh mã luôn sáng
+  qrBox: {
+    width: 244,
+    height: 244,
+    borderRadius: 16,
+    backgroundColor: QR_LIGHT,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   code: { color: colors.text, fontSize: 22, fontWeight: '900', letterSpacing: 4 },
   codeRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   copyBtn: {
@@ -350,26 +368,6 @@ const styles = StyleSheet.create({
   copyPressed: { opacity: 0.7 },
   copiedText: { color: colors.accent, fontSize: 12, fontWeight: '800' },
   actions: { flexDirection: 'row', gap: 10 },
-  primary: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    backgroundColor: colors.accent,
-    paddingHorizontal: 20,
-    height: 48,
-    borderRadius: radius.pill,
-  },
-  primaryText: { color: colors.onAccent, fontWeight: '800', fontSize: 15 },
-  secondary: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    backgroundColor: colors.surfaceHigh,
-    paddingHorizontal: 20,
-    height: 48,
-    borderRadius: radius.pill,
-  },
-  secondaryText: { color: colors.text, fontWeight: '800', fontSize: 15 },
   enterTitle: { color: colors.text, fontSize: 20, fontWeight: '800' },
   codeInput: {
     alignSelf: 'stretch',
@@ -387,8 +385,6 @@ const styles = StyleSheet.create({
   },
   codeInputError: { borderColor: colors.danger },
   error: { color: colors.danger, fontSize: 14, textAlign: 'center', lineHeight: 20 },
-  enterBtn: { alignSelf: 'stretch', justifyContent: 'center' },
-  dim: { opacity: 0.5 },
   scanFrame: {
     width: 280,
     height: 280,

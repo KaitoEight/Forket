@@ -1,21 +1,17 @@
 import * as ImagePicker from 'expo-image-picker';
+import { usePreventRemove } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useState } from 'react';
-import {
-  ActivityIndicator,
-  KeyboardAvoidingView,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  View,
-} from 'react-native';
+import { ActivityIndicator, KeyboardAvoidingView, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Text, TextInput } from '@/components/AppText';
 import { Avatar } from '@/components/Avatar';
 import { ScreenHeader } from '@/components/SettingsUI';
-import { colors, radius, statusBarStyle } from '@/constants/theme';
-import { useAuth } from '@/lib/auth';
+import { Button } from '@/components/ui/Button';
+import { colors, statusBarStyle } from '@/constants/theme';
+import { useAuth, type MyProfile } from '@/lib/auth';
+import { friendlyError } from '@/services/placeService';
 import { removeAvatar, updateMyProfile, uploadAvatar } from '@/services/profileService';
 import { appAlert } from '@/lib/appAlert';
 import { goBack } from '@/lib/navigation';
@@ -24,13 +20,45 @@ const BIO_MAX = 150;
 
 export default function EditProfileScreen() {
   const insets = useSafeAreaInsets();
-  const { profile, refreshProfile } = useAuth();
-  const [name, setName] = useState(profile?.display_name ?? '');
-  const [bio, setBio] = useState(profile?.bio ?? '');
+  const { profile } = useAuth();
+  // Chờ có hồ sơ rồi mới hiện ô nhập (tránh ô trống rồi lưu đè tên rỗng)
+  if (!profile) {
+    return (
+      <View style={[styles.screen, { paddingTop: insets.top + 8 }]}>
+        <StatusBar style={statusBarStyle} />
+        <ScreenHeader title="Sửa hồ sơ" />
+        <ActivityIndicator color={colors.accent} style={styles.loader} />
+      </View>
+    );
+  }
+  return <EditProfileForm profile={profile} />;
+}
+
+function EditProfileForm({ profile }: { profile: MyProfile }) {
+  const insets = useSafeAreaInsets();
+  const { refreshProfile } = useAuth();
+  const [name, setName] = useState(profile.display_name);
+  const [bio, setBio] = useState(profile.bio ?? '');
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [leaving, setLeaving] = useState(false);
 
-  const dirty = name.trim() !== (profile?.display_name ?? '') || bio.trim() !== (profile?.bio ?? '');
+  const dirty = name.trim() !== profile.display_name || bio.trim() !== (profile.bio ?? '');
+
+  // Quay lại / vuốt về khi còn thay đổi chưa lưu → hỏi trước
+  usePreventRemove(dirty && !saving && !leaving, ({ repeat }) =>
+    appAlert('Bỏ thay đổi?', undefined, [
+      { text: 'Ở lại', style: 'cancel' },
+      {
+        text: 'Bỏ',
+        style: 'destructive',
+        onPress: () => {
+          setLeaving(true);
+          repeat();
+        },
+      },
+    ])
+  );
 
   const pickAvatar = async () => {
     const result = await ImagePicker.launchImageLibraryAsync({
@@ -45,14 +73,14 @@ export default function EditProfileScreen() {
       await uploadAvatar(result.assets[0]);
       await refreshProfile();
     } catch (e: any) {
-      appAlert('Không đổi được ảnh', e?.message ?? String(e));
+      appAlert('Không đổi được ảnh', friendlyError(e));
     } finally {
       setUploading(false);
     }
   };
 
   const avatarOptions = () => {
-    if (!profile?.avatar_url) return pickAvatar();
+    if (!profile.avatar_url) return pickAvatar();
     appAlert('Ảnh đại diện', undefined, [
       { text: 'Chọn ảnh mới', icon: 'image-outline', onPress: pickAvatar },
       {
@@ -64,7 +92,7 @@ export default function EditProfileScreen() {
             await removeAvatar();
             await refreshProfile();
           } catch (e: any) {
-            appAlert('Không gỡ được ảnh', e?.message ?? String(e));
+            appAlert('Không gỡ được ảnh', friendlyError(e));
           }
         },
       },
@@ -77,9 +105,10 @@ export default function EditProfileScreen() {
     try {
       await updateMyProfile({ display_name: name, bio });
       await refreshProfile();
+      setLeaving(true);
       goBack();
     } catch (e: any) {
-      appAlert('Không lưu được', e?.message ?? String(e));
+      appAlert('Không lưu được', friendlyError(e));
     } finally {
       setSaving(false);
     }
@@ -93,35 +122,28 @@ export default function EditProfileScreen() {
       <StatusBar style={statusBarStyle} />
       <ScreenHeader
         title="Sửa hồ sơ"
-        right={
-          <Pressable
-            style={[styles.saveBtn, (!dirty || saving) && styles.saveBtnIdle]}
-            onPress={save}
-            disabled={!dirty || saving}
-          >
-            {saving ? (
-              <ActivityIndicator size="small" color={colors.onAccent} />
-            ) : (
-              <Text style={[styles.saveText, !dirty && styles.saveTextIdle]}>Lưu</Text>
-            )}
-          </Pressable>
-        }
+        right={<Button label="Lưu" size="sm" loading={saving} disabled={!dirty} onPress={save} style={styles.saveBtn} />}
       />
 
       <ScrollView
         contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 24 }]}
         keyboardShouldPersistTaps="handled"
       >
-        <Pressable style={styles.avatarBox} onPress={avatarOptions} disabled={uploading}>
-          {profile && (
-            <Avatar name={profile.display_name} seed={profile.username} uri={profile.avatar_url} size={104} />
-          )}
+        <Pressable
+          style={styles.avatarBox}
+          onPress={avatarOptions}
+          disabled={uploading}
+          accessibilityRole="button"
+          accessibilityLabel={profile.avatar_url ? 'Đổi ảnh đại diện' : 'Thêm ảnh đại diện'}
+          accessibilityState={{ disabled: uploading, busy: uploading }}
+        >
+          <Avatar name={profile.display_name} seed={profile.username} uri={profile.avatar_url} size={104} />
           {uploading && (
             <View style={styles.avatarBusy}>
               <ActivityIndicator color={colors.onPhoto} />
             </View>
           )}
-          <Text style={styles.avatarLink}>{profile?.avatar_url ? 'Đổi ảnh đại diện' : 'Thêm ảnh đại diện'}</Text>
+          <Text style={styles.avatarLink}>{profile.avatar_url ? 'Đổi ảnh đại diện' : 'Thêm ảnh đại diện'}</Text>
         </Pressable>
 
         <View style={styles.field}>
@@ -140,7 +162,7 @@ export default function EditProfileScreen() {
         <View style={styles.field}>
           <Text style={styles.label}>Username</Text>
           <View style={[styles.input, styles.inputLocked]}>
-            <Text style={styles.locked}>@{profile?.username}</Text>
+            <Text style={styles.locked}>@{profile.username}</Text>
           </View>
           <Text style={styles.hint}>Username không đổi được.</Text>
         </View>
@@ -169,19 +191,9 @@ export default function EditProfileScreen() {
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.bg },
+  loader: { marginTop: 32 },
   content: { padding: 16, gap: 18 },
-  saveBtn: {
-    minWidth: 64,
-    height: 40,
-    paddingHorizontal: 16,
-    borderRadius: radius.pill,
-    backgroundColor: colors.accent,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  saveBtnIdle: { backgroundColor: colors.surfaceHigh },
-  saveText: { color: colors.onAccent, fontWeight: '800' },
-  saveTextIdle: { color: colors.textMuted },
+  saveBtn: { minWidth: 64 },
   avatarBox: { alignItems: 'center', gap: 10, paddingVertical: 8 },
   avatarBusy: {
     position: 'absolute',

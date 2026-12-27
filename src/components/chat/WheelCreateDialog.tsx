@@ -5,6 +5,7 @@ import { Text, TextInput } from '@/components/AppText';
 import { Button } from '@/components/ui/Button';
 import { Chip } from '@/components/ui/Chip';
 import { colors } from '@/constants/theme';
+import { friendlyError } from '@/services/placeService';
 import { WHEEL_MODES, type WheelMode } from '@/services/wheelService';
 
 export type WheelPerson = { id: string; display_name: string };
@@ -44,8 +45,8 @@ export function WheelCreateDialog({ mode, people, meId, onClose, onCreate }: Pro
     try {
       await onCreate(title.trim(), needPeople ? [...picked] : []);
       onClose();
-    } catch (e: any) {
-      setError(e?.message ?? String(e));
+    } catch (e) {
+      setError(friendlyError(e) ?? 'Không tạo được');
       setBusy(false);
     }
   };
@@ -55,7 +56,6 @@ export function WheelCreateDialog({ mode, people, meId, onClose, onCreate }: Pro
       <KeyboardAvoidingView style={styles.backdrop} behavior="padding">
         <View style={styles.dialog}>
           <Text style={styles.heading}>{info.label}</Text>
-          <Text style={styles.hint}>{info.hint}</Text>
 
           <TextInput
             style={styles.input}
@@ -111,7 +111,6 @@ const styles = StyleSheet.create({
     alignSelf: 'center',
   },
   heading: { color: colors.text, fontSize: 18, fontWeight: '800' },
-  hint: { color: colors.textMuted, fontSize: 13, lineHeight: 18 },
   input: {
     backgroundColor: colors.surface,
     borderWidth: 1,

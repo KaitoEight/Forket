@@ -1,15 +1,20 @@
 import { router, useLocalSearchParams } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import { useState } from 'react';
-import { ActivityIndicator, KeyboardAvoidingView, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { useEffect, useRef, useState } from 'react';
+import { KeyboardAvoidingView, Pressable, ScrollView, StyleSheet, View, type TextInputInstance } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Text, TextInput } from '@/components/AppText';
 import { IconButton } from '@/components/IconButton';
-import { colors, radius, statusBarStyle } from '@/constants/theme';
+import { Button } from '@/components/ui/Button';
+import { SecureInput } from '@/components/ui/SecureInput';
+import { colors, statusBarStyle } from '@/constants/theme';
 import { appAlert } from '@/lib/appAlert';
 import { resetPasswordWithCode, sendPasswordResetCode } from '@/lib/auth';
 import { goBack } from '@/lib/navigation';
+
+/** Supabase chỉ cho gửi lại mã sau 60 giây */
+const RESEND_SECONDS = 60;
 
 /** Quên mật khẩu: nhập email → nhận mã → nhập mã + mật khẩu mới (đăng nhập luôn) */
 export default function ResetPasswordScreen() {
@@ -21,6 +26,15 @@ export default function ResetPasswordScreen() {
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [cooldown, setCooldown] = useState(0);
+  const passwordRef = useRef<TextInputInstance>(null);
+
+  // Đếm ngược tới lúc gửi lại mã được
+  useEffect(() => {
+    if (cooldown <= 0) return;
+    const t = setTimeout(() => setCooldown((s) => s - 1), 1000);
+    return () => clearTimeout(t);
+  }, [cooldown]);
 
   const run = async (task: () => Promise<void>) => {
     if (busy) return;
@@ -40,7 +54,18 @@ export default function ResetPasswordScreen() {
       if (!email.trim()) throw new Error('Nhập email của bạn.');
       await sendPasswordResetCode(email);
       setSent(true);
+      setCooldown(RESEND_SECONDS);
     });
+
+  const resend = () => {
+    if (cooldown <= 0) sendCode();
+  };
+
+  const changeEmail = () => {
+    setSent(false);
+    setCode('');
+    setError(null);
+  };
 
   const submit = () =>
     run(async () => {
@@ -79,13 +104,18 @@ export default function ResetPasswordScreen() {
               onSubmitEditing={sendCode}
             />
             {error && <Text style={styles.error}>{error}</Text>}
-            <Pressable style={[styles.submit, busy && styles.dim]} onPress={sendCode} disabled={busy}>
-              {busy ? <ActivityIndicator color={colors.onAccent} /> : <Text style={styles.submitText}>Gửi mã</Text>}
-            </Pressable>
+            <Button label="Gửi mã" size="lg" full loading={busy} onPress={sendCode} style={styles.submit} />
           </View>
         ) : (
           <View style={styles.form}>
-            <Text style={styles.sentTo}>Mã đã gửi tới {email.trim()}</Text>
+            <View style={styles.sentRow}>
+              <Text style={styles.sentTo} numberOfLines={1}>
+                Mã đã gửi tới {email.trim()}
+              </Text>
+              <Pressable onPress={changeEmail} disabled={busy} style={styles.linkBox} accessibilityRole="button">
+                <Text style={styles.link}>Đổi email</Text>
+              </Pressable>
+            </View>
             <Text style={styles.label}>Mã xác nhận</Text>
             <TextInput
               style={[styles.input, styles.codeInput]}
@@ -97,27 +127,33 @@ export default function ResetPasswordScreen() {
               autoComplete="one-time-code"
               textContentType="oneTimeCode"
               maxLength={10}
+              returnKeyType="next"
+              onSubmitEditing={() => passwordRef.current?.focus()}
+              submitBehavior="submit"
             />
             <Text style={styles.label}>Mật khẩu mới</Text>
-            <TextInput
+            <SecureInput
+              ref={passwordRef}
               style={styles.input}
               value={password}
               onChangeText={setPassword}
               placeholder="Ít nhất 6 ký tự"
-              placeholderTextColor={colors.textMuted}
-              secureTextEntry
               autoComplete="new-password"
-              autoCapitalize="none"
-              autoCorrect={false}
               returnKeyType="done"
               onSubmitEditing={submit}
             />
             {error && <Text style={styles.error}>{error}</Text>}
-            <Pressable style={[styles.submit, busy && styles.dim]} onPress={submit} disabled={busy}>
-              {busy ? <ActivityIndicator color={colors.onAccent} /> : <Text style={styles.submitText}>Đổi mật khẩu</Text>}
-            </Pressable>
-            <Pressable onPress={sendCode} disabled={busy} hitSlop={8} style={styles.resend}>
-              <Text style={styles.link}>Gửi lại mã</Text>
+            <Button label="Đổi mật khẩu" size="lg" full loading={busy} onPress={submit} style={styles.submit} />
+            <Pressable
+              onPress={resend}
+              disabled={busy || cooldown > 0}
+              style={[styles.linkBox, styles.resend]}
+              accessibilityRole="button"
+              accessibilityState={{ disabled: busy || cooldown > 0 }}
+            >
+              <Text style={[styles.link, cooldown > 0 && styles.linkMuted]}>
+                {cooldown > 0 ? `Gửi lại mã (${cooldown}s)` : 'Gửi lại mã'}
+              </Text>
             </Pressable>
           </View>
         )}
@@ -132,7 +168,8 @@ const styles = StyleSheet.create({
   backRow: { height: 52, marginBottom: 8 },
   title: { color: colors.text, fontSize: 28, fontWeight: '900' },
   form: { marginTop: 24, gap: 10 },
-  sentTo: { color: colors.textMuted, fontSize: 14, marginBottom: 6 },
+  sentRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 2 },
+  sentTo: { flex: 1, color: colors.textMuted, fontSize: 14 },
   label: { color: colors.text, fontWeight: '700', fontSize: 14, marginTop: 4 },
   input: {
     backgroundColor: colors.surface,
@@ -146,16 +183,9 @@ const styles = StyleSheet.create({
   },
   codeInput: { fontSize: 20, letterSpacing: 6, fontWeight: '800' },
   error: { color: colors.danger, fontSize: 14 },
-  submit: {
-    marginTop: 10,
-    backgroundColor: colors.accent,
-    height: 52,
-    borderRadius: radius.pill,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  submitText: { color: colors.onAccent, fontWeight: '800', fontSize: 16 },
-  dim: { opacity: 0.7 },
-  resend: { alignSelf: 'center', marginTop: 8 },
+  submit: { marginTop: 10 },
+  linkBox: { minHeight: 44, paddingHorizontal: 8, alignItems: 'center', justifyContent: 'center' },
+  resend: { alignSelf: 'center' },
   link: { color: colors.accent, fontWeight: '700', fontSize: 14 },
+  linkMuted: { color: colors.textMuted },
 });

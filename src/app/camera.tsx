@@ -1,7 +1,11 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { CameraView, useCameraPermissions, useMicrophonePermissions, type CameraType } from 'expo-camera';
+import { File, Paths } from 'expo-file-system';
 import { Image } from 'expo-image';
-import { router, useLocalSearchParams } from 'expo-router';
+import { ImageManipulator } from 'expo-image-manipulator';
+import * as ImagePicker from 'expo-image-picker';
+import * as Location from 'expo-location';
+import { router, useLocalSearchParams, usePreventRemove } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useRef, useState } from 'react';
 import {
@@ -18,17 +22,19 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Text, TextInput } from '@/components/AppText';
-import { DRAW_COLORS, DRAW_WIDTHS, DrawLayer } from '@/components/DrawLayer';
+import { DRAW_COLORS, DRAW_WIDTHS, DrawLayer, DrawTools } from '@/components/DrawLayer';
 import { FilteredPhoto, FILTERS_SUPPORTED, PhotoEditPanel, type OutlineStatus } from '@/components/FilterPreview';
-import { IconButton } from '@/components/IconButton';
+import { ICON_BUTTON_SIZE, IconButton } from '@/components/IconButton';
 import { LocationPickerSheet } from '@/components/LocationPickerSheet';
 import { PostVideo } from '@/components/PostVideo';
 import { StarRating } from '@/components/StarRating';
 import { TagPicker } from '@/components/TagPicker';
+import { ZoomableCamera } from '@/components/ZoomableCamera';
+import { Button } from '@/components/ui/Button';
 import { Chip } from '@/components/ui/Chip';
+import { SegmentedControl } from '@/components/ui/SegmentedControl';
 import { colors, radius, statusBarStyle } from '@/constants/theme';
 import { useKeyboardVisible } from '@/hooks/useKeyboardVisible';
-import { usePinch } from '@/hooks/usePinch';
 import { useRecheckOnForeground } from '@/hooks/useRecheckOnForeground';
 import { useVerticalSwipe } from '@/hooks/useVerticalSwipe';
 import { mustOpenSettings, openAppSettings } from '@/lib/permissions';
@@ -37,26 +43,88 @@ import {
   setPlaceInfo,
   fetchNearbyRecommendations,
   findDuplicatePlace,
-  getCurrentLocationAndAddress,
+  friendlyError,
+  getAddress,
+  LocationPermissionError,
   searchRadiusFor,
   type CurrentLocation,
   type MapPlace,
   type NearbyPlace,
 } from '@/services/placeService';
-import { MAX_AMOUNT, parseAmount } from '@/lib/money';
+import { fetchDishHints, forgetDishHints, shortPrice, type DishHint } from '@/services/checkinHints';
+import { exifLocation, type ExifLocation } from '@/lib/exifLocation';
+import { formatMoney, MAX_AMOUNT, parseAmount } from '@/lib/money';
+import { syncReminders } from '@/lib/reminders';
 import { createPost, squarePhoto, videoPoster } from '@/services/postService';
 import { PREMIUM_UPSELL } from '@/constants/app';
 import { applyEdit } from '@/lib/applyFilter';
 import { foodOutline } from '@/lib/foodOutline';
 import { isEdited, NO_EDIT, usesPremium, withoutPremium, type FoodOutline, type PhotoEdit } from '@/lib/photoFilters';
-import { askPremium, handlePremiumError, MAX_VIDEO_SECONDS, openPremium, usePremium } from '@/lib/premium';
+import { askPremium, handlePremiumError, isPremiumUntil, MAX_VIDEO_SECONDS, openPremium, usePremium } from '@/lib/premium';
 import { saveReview } from '@/services/reviewService';
 import { appAlert } from '@/lib/appAlert';
 import { goBack } from '@/lib/navigation';
 import { askPushAtGoodMoment } from '@/lib/push';
 import { refreshWidget } from '@/lib/widget';
 
-type PlaceChoice = { kind: 'existing'; place: NearbyPlace } | { kind: 'new' } | null;
+/** Quán để chọn khi check-in. distance_meters chỉ có khi đo từ vị trí hiện tại (quán chọn sẵn / vừa tạo thì không có) */
+type PlaceOption = Omit<NearbyPlace, 'distance_meters'> & { distance_meters?: number };
+
+type PlaceChoice = { kind: 'existing'; place: PlaceOption } | { kind: 'new' } | null;
+
+type Spot = { latitude: number; longitude: number };
+
+/** Cùng một điểm (so toạ độ) */
+function sameSpot(a: Spot, b: Spot) {
+  return a.latitude === b.latitude && a.longitude === b.longitude;
+}
+
+/** Toạ độ GPS hiện tại (cùng cách lấy với getCurrentLocationAndAddress, nhưng chưa tra địa chỉ) */
+async function getGpsFix() {
+  const { status, canAskAgain } = await Location.requestForegroundPermissionsAsync();
+  if (status !== 'granted') throw new LocationPermissionError(!canAskAgain);
+  // Dùng vị trí vừa có (≤ 30s, sai số ≤ 50m) để khỏi phải đợi GPS
+  const last = await Location.getLastKnownPositionAsync({ maxAge: 30_000, requiredAccuracy: 50 });
+  const { latitude, longitude, accuracy } = (
+    last ?? (await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.High }))
+  ).coords;
+  return { latitude, longitude, accuracy: accuracy ?? 50 };
+}
+
+/** Xoá file tạm của camera trong cache (ảnh chụp gốc, ảnh cắt vuông / đã chỉnh, ảnh bìa, video quay) */
+function deleteTempFile(uri: string | null | undefined) {
+  if (!uri || Platform.OS === 'web' || !uri.startsWith(Paths.cache.uri)) return;
+  try {
+    const file = new File(uri);
+    if (file.exists) file.delete();
+  } catch (e) {
+    console.warn('Không xoá được file tạm:', e);
+  }
+}
+
+/** Ảnh chọn từ thư viện → ảnh vuông như ảnh chụp. Thư viện báo thiếu / sai kích thước thì đo lại rồi cắt */
+async function squareLibraryPhoto(asset: ImagePicker.ImagePickerAsset, hd: boolean) {
+  if (asset.width > 0 && asset.height > 0) {
+    try {
+      return await squarePhoto(asset.uri, asset.width, asset.height, hd);
+    } catch (e) {
+      console.warn('Cắt ảnh theo kích thước thư viện báo bị lỗi, đo lại:', e);
+    }
+  }
+  const image = await ImageManipulator.manipulate(asset.uri).renderAsync();
+  const { width, height } = image;
+  image.release();
+  return squarePhoto(asset.uri, width, height, hd);
+}
+
+/** Video tối đa (kho video trên server nhận tới 20 MB) */
+const MAX_VIDEO_BYTES = 18 * 1024 * 1024;
+
+/** Video cần Premium (vd Premium hết hạn giữa lúc quay và lúc gửi) */
+function needPremiumForVideo() {
+  if (PREMIUM_UPSELL) askPremium('Đăng video cần Premium');
+  else appAlert('Đăng video cần Premium');
+}
 
 export default function CameraScreen() {
   const insets = useSafeAreaInsets();
@@ -73,7 +141,7 @@ export default function CameraScreen() {
 
   const [photoUri, setPhotoUri] = useState<string | null>(null);
   // Premium: quay video, bộ lọc màu, ảnh HD
-  const { premium } = usePremium();
+  const { premium, until: premiumUntil } = usePremium();
   const canVideo = Platform.OS !== 'web' && (premium || PREMIUM_UPSELL);
   const [mode, setMode] = useState<'photo' | 'video'>('photo');
   const [micPermission, requestMicPermission] = useMicrophonePermissions();
@@ -92,16 +160,35 @@ export default function CameraScreen() {
   const captured = !!(photoUri || videoUri);
   const [caption, setCaption] = useState('');
   const [sending, setSending] = useState(false);
+  // Đang gửi: file ảnh / video tạm còn đang được đọc để tải lên → chưa xoá (xem các effect dọn file bên dưới)
+  const sendingRef = useRef(false);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
 
   const [loc, setLoc] = useState<CurrentLocation | null>(null);
   const [locFailed, setLocFailed] = useState(false);
+  // Mỗi lần đổi vị trí (toạ độ trong ảnh thư viện, tự chọn địa chỉ / quán, GPS lại) tăng số này
+  // → kết quả về muộn của lần trước (GPS lúc mở camera, quán gần đây…) bị bỏ
+  const locGen = useRef(0);
+  // Vị trí GPS thật gần nhất: bỏ ảnh thư viện mang vị trí riêng thì quay về đây
+  const gpsLoc = useRef<CurrentLocation | null>(null);
+  // Vị trí đang dùng lấy từ toạ độ (EXIF) của ảnh chọn trong thư viện
+  const [photoLocated, setPhotoLocated] = useState(false);
+  // Android: ảnh thư viện không còn toạ độ (bộ chọn ảnh của hệ thống xoá GPS khỏi ảnh) → không biết ảnh chụp ở đâu,
+  // nên không tự chọn quán gần vị trí hiện tại; người dùng tự chọn trong các quán gợi ý
+  const photoSpotUnknown = useRef(false);
+  // Địa chỉ đang tra của vị trí đang dùng (chậm hơn toạ độ, có khi phải hỏi OpenStreetMap vài giây)
+  const pendingAddress = useRef<(Spot & { promise: Promise<string> }) | null>(null);
   // Mở từ nút "Check-in" của 1 quán trên bản đồ → chọn sẵn quán đó
   const params = useLocalSearchParams<{ placeId?: string; placeName?: string }>();
-  const presetPlace: NearbyPlace | null =
-    params.placeId && params.placeName
-      ? { id: params.placeId, name: params.placeName, distance_meters: 0 }
-      : null;
-  const [nearby, setNearby] = useState<NearbyPlace[]>(() => (presetPlace ? [presetPlace] : []));
+  const presetPlace: PlaceOption | null =
+    params.placeId && params.placeName ? { id: params.placeId, name: params.placeName } : null;
+  const [nearby, setNearby] = useState<PlaceOption[]>(() => (presetPlace ? [presetPlace] : []));
   const [choice, setChoice] = useState<PlaceChoice>(() =>
     presetPlace ? { kind: 'existing', place: presetPlace } : null
   );
@@ -117,50 +204,47 @@ export default function CameraScreen() {
   // Chọn vị trí thủ công (thay vì GPS)
   const [locSheetOpen, setLocSheetOpen] = useState(false);
 
-  // Zoom camera bằng 2 ngón (0 = không zoom, 1 = tối đa)
-  const [zoom, setZoom] = useState(0);
-  const zoomStart = useRef(0);
-  const pinchHandlers = usePinch({
-    onStart: () => {
-      zoomStart.current = zoom;
-    },
-    onScale: (ratio) => setZoom(Math.min(1, Math.max(0, zoomStart.current + Math.log2(ratio) * 0.25))),
-    enabled: () => !captured && !recording,
-  });
-
   // Vuốt xuống (khi chưa chụp) → đóng camera
   const swipeHandlers = useVerticalSwipe({
     onSwipeDown: () => goBack(),
     enabled: () => !captured && !recording && !keyboard.visible,
   });
 
-  // Lấy vị trí ngầm khi mở app để gợi ý quán gần đây
+  // Lấy vị trí ngầm khi mở camera để gợi ý quán gần đây
   useEffect(() => {
     let cancelled = false;
+    const gen = locGen.current;
+    // Đã đổi sang vị trí khác (ảnh thư viện có toạ độ, tự chọn) trước khi GPS về → không ghi đè
+    const stale = () => cancelled || locGen.current !== gen;
     (async () => {
+      let fix: Awaited<ReturnType<typeof getGpsFix>>;
       try {
-        const current = await getCurrentLocationAndAddress();
-        if (cancelled) return;
-        setLoc(current);
-        // Bán kính giãn theo sai số GPS để không bỏ sót quán ngay cạnh
-        const found = await fetchNearbyRecommendations(
-          current.latitude,
-          current.longitude,
-          searchRadiusFor(current.accuracy)
-        ).catch((e) => {
-          console.warn('Không tải được quán gần đây:', e);
-          return [] as NearbyPlace[];
-        });
-        if (cancelled) return;
-        setNearby((prev) => {
-          const preset = prev.filter((p) => !found.some((f) => f.id === p.id));
-          return [...preset, ...found];
-        });
-        // Chưa chọn quán nào → gợi ý quán gần nhất
-        if (found.length > 0) setChoice((prev) => prev ?? { kind: 'existing', place: found[0] });
+        fix = await getGpsFix();
       } catch (e) {
         console.warn('Không lấy được vị trí:', e);
-        if (!cancelled) setLocFailed(true);
+        if (!stale()) setLocFailed(true);
+        return;
+      }
+      if (cancelled) return;
+      const here: CurrentLocation = { ...fix, address: '' };
+      gpsLoc.current = here;
+      if (stale()) return;
+      setLoc(here);
+      // Bán kính giãn theo sai số GPS để không bỏ sót quán ngay cạnh
+      const found = await fetchNearbyRecommendations(fix.latitude, fix.longitude, searchRadiusFor(fix.accuracy)).catch(
+        (e) => {
+          console.warn('Không tải được quán gần đây:', e);
+          return [] as NearbyPlace[];
+        }
+      );
+      if (stale()) return;
+      setNearby((prev) => {
+        const preset = prev.filter((p) => !found.some((f) => f.id === p.id));
+        return [...preset, ...found];
+      });
+      // Chưa chọn quán nào → gợi ý quán gần nhất (trừ khi đang dùng ảnh thư viện không rõ nơi chụp)
+      if (found.length > 0 && !photoSpotUnknown.current) {
+        setChoice((prev) => prev ?? { kind: 'existing', place: found[0] });
       }
     })();
     return () => {
@@ -168,24 +252,85 @@ export default function CameraScreen() {
     };
   }, []);
 
-  /** Đổi sang vị trí khác (địa chỉ / quán đã chọn, hoặc quay về GPS) và tải lại quán xung quanh */
-  const applyLocation = async (next: CurrentLocation, preferred?: NearbyPlace) => {
+  // Vị trí chưa có địa chỉ (GPS, toạ độ trong ảnh) → tra địa chỉ chạy nền, không bắt quán gần đây phải đợi
+  const lookupLat = loc && !loc.address ? loc.latitude : null;
+  const lookupLng = loc && !loc.address ? loc.longitude : null;
+  useEffect(() => {
+    if (lookupLat == null || lookupLng == null) return;
+    const spot: Spot = { latitude: lookupLat, longitude: lookupLng };
+    const promise = getAddress(lookupLat, lookupLng).then(
+      (address) => address ?? '',
+      () => ''
+    );
+    pendingAddress.current = { ...spot, promise };
+    promise.then((address) => {
+      if (!address) return;
+      const gps = gpsLoc.current;
+      if (gps && !gps.address && sameSpot(gps, spot)) gpsLoc.current = { ...gps, address };
+      setLoc((prev) => (prev && !prev.address && sameSpot(prev, spot) ? { ...prev, address } : prev));
+    });
+  }, [lookupLat, lookupLng]);
+
+  /** Quán gợi ý cũ thuộc vị trí trước → bỏ ngay, tránh lỡ gửi vào quán ở chỗ khác khi danh sách mới chưa về */
+  const resetPlaces = (preferred?: PlaceOption | null) => {
+    setNearby(preferred ? [preferred] : []);
+    setChoice((prev) => (prev?.kind === 'new' ? prev : preferred ? { kind: 'existing', place: preferred } : null));
+  };
+
+  /**
+   * Đổi sang vị trí khác (toạ độ trong ảnh, địa chỉ / quán đã chọn, hoặc quay về GPS) và tải lại quán xung quanh.
+   * preferred: quán luôn đứng đầu và được chọn (quán vừa chọn trong bảng / quán mở camera từ đó).
+   */
+  const applyLocation = async (next: CurrentLocation, preferred?: PlaceOption | null, fromPhoto = false) => {
+    const gen = ++locGen.current;
+    setPhotoLocated(fromPhoto);
     setLoc(next);
     setLocFailed(false);
-    const radius = next.custom ? 150 : searchRadiusFor(next.accuracy);
-    const found = await fetchNearbyRecommendations(next.latitude, next.longitude, radius).catch((e) => {
+    resetPlaces(preferred);
+    const searchRadius = next.custom ? 150 : searchRadiusFor(next.accuracy);
+    const found = await fetchNearbyRecommendations(next.latitude, next.longitude, searchRadius).catch((e) => {
       console.warn('Không tải được quán gần đây:', e);
       return [] as NearbyPlace[];
     });
-    const list = preferred ? [preferred, ...found.filter((f) => f.id !== preferred.id)] : found;
+    if (locGen.current !== gen) return;
+    const list: PlaceOption[] = preferred ? [preferred, ...found.filter((f) => f.id !== preferred.id)] : found;
     setNearby(list);
     // Đang tạo quán mới thì giữ nguyên; không thì chọn quán đã chọn / gần nhất ở vị trí mới
     setChoice((prev) => (prev?.kind === 'new' ? prev : list[0] ? { kind: 'existing', place: list[0] } : null));
   };
 
-  const useGps = async () => {
-    const current = await getCurrentLocationAndAddress();
-    await applyLocation(current);
+  /** Lấy lại vị trí GPS hiện tại (nút trong bảng chọn vị trí, hoặc khi bỏ ảnh thư viện mang vị trí riêng) */
+  const relocateByGps = async (preferred?: PlaceOption | null) => {
+    const gen = locGen.current;
+    const fix = await getGpsFix();
+    const here: CurrentLocation = { ...fix, address: '' };
+    gpsLoc.current = here;
+    // Trong lúc chờ GPS đã chọn vị trí khác → giữ lựa chọn đó
+    if (locGen.current !== gen) return;
+    await applyLocation(here, preferred);
+  };
+
+  /** Ảnh thư viện có toạ độ nơi chụp → tìm quán quanh chỗ đó thay vì vị trí hiện tại */
+  const locateFromPhoto = (spot: ExifLocation) =>
+    applyLocation({ ...spot, accuracy: 0, address: '', custom: true }, presetPlace, true);
+
+  /** Bỏ ảnh thư viện mang vị trí riêng → quay về vị trí GPS (vẫn ưu tiên quán mở camera từ đó) */
+  const leavePhotoLocation = () => {
+    if (!photoLocated) return;
+    const gps = gpsLoc.current;
+    if (gps) {
+      void applyLocation(gps, presetPlace);
+      return;
+    }
+    // GPS lúc mở camera chưa về / bị bỏ qua → lấy lại
+    const gen = ++locGen.current;
+    setPhotoLocated(false);
+    setLoc(null);
+    resetPlaces(presetPlace);
+    relocateByGps(presetPlace).catch((e) => {
+      console.warn('Không lấy được vị trí:', e);
+      if (locGen.current === gen) setLocFailed(true);
+    });
   };
 
   const pickAddress = (next: CurrentLocation) => applyLocation(next);
@@ -193,7 +338,7 @@ export default function CameraScreen() {
   const pickSavedPlace = (place: MapPlace) =>
     applyLocation(
       { latitude: place.lat, longitude: place.lng, accuracy: 0, address: place.address ?? place.name, custom: true },
-      { id: place.id, name: place.name, address: place.address, distance_meters: 0 }
+      { id: place.id, name: place.name, address: place.address }
     );
 
   const takePhoto = async () => {
@@ -201,13 +346,79 @@ export default function CameraScreen() {
     setCapturing(true);
     try {
       const pic = await cameraRef.current.takePictureAsync({ quality: premium ? 1 : 0.8 });
-      setPhotoUri(await squarePhoto(pic.uri, pic.width, pic.height, premium));
+      const squared = await squarePhoto(pic.uri, pic.width, pic.height, premium);
+      // Ảnh gốc của camera không dùng nữa (đã có bản cắt vuông)
+      if (squared !== pic.uri) deleteTempFile(pic.uri);
+      setPhotoUri(squared);
       setOutline(null);
       setOutlineStatus('idle');
-    } catch (e: any) {
-      appAlert('Không chụp được ảnh', e?.message ?? String(e));
+    } catch (e) {
+      console.warn('Không chụp được ảnh:', e);
+      appAlert('Không chụp được ảnh', friendlyError(e));
     } finally {
       setCapturing(false);
+    }
+  };
+
+  // Đang mở thư viện ảnh (chặn bấm 2 lần)
+  const picking = useRef(false);
+
+  /** Check-in muộn: chọn 1 ảnh có sẵn trong thư viện → cắt vuông, chỉnh, gửi y như ảnh vừa chụp */
+  const pickFromLibrary = async () => {
+    if (picking.current || capturing || recording) return;
+    picking.current = true;
+    try {
+      // Web không có EXIF → dùng vị trí hiện tại
+      const result = await ImagePicker.launchImageLibraryAsync({
+        // Premium: chọn được cả video ngắn có sẵn
+        mediaTypes: canVideo && premium ? ['images', 'videos'] : ['images'],
+        exif: Platform.OS !== 'web',
+        quality: 1,
+      });
+      const asset = result.canceled ? null : result.assets[0];
+      if (!asset) return;
+      if (asset.type === 'video') {
+        const tooLong = (asset.duration ?? 0) > (MAX_VIDEO_SECONDS + 0.5) * 1000;
+        const tooBig = (asset.fileSize ?? 0) > MAX_VIDEO_BYTES;
+        const badType = !!asset.mimeType && !['video/mp4', 'video/quicktime'].includes(asset.mimeType);
+        if (tooLong || tooBig || badType) {
+          deleteTempFile(asset.uri);
+          appAlert(tooLong ? `Video dài quá ${MAX_VIDEO_SECONDS} giây` : tooBig ? 'Video nặng quá 18 MB' : 'Chỉ nhận video MP4 hoặc MOV');
+          return;
+        }
+        if (!mounted.current) {
+          deleteTempFile(asset.uri);
+          return;
+        }
+        setMode('video');
+        setVideoUri(asset.uri);
+        return;
+      }
+      setCapturing(true);
+      const squared = await squareLibraryPhoto(asset, premium);
+      // Bản sao trong cache của thư viện không dùng nữa (ảnh gốc trong thư viện không bị đụng tới)
+      if (squared !== asset.uri) deleteTempFile(asset.uri);
+      if (!mounted.current) {
+        deleteTempFile(squared);
+        return;
+      }
+      setPhotoUri(squared);
+      setOutline(null);
+      setOutlineStatus('idle');
+      const spot = exifLocation(asset.exif);
+      if (spot) {
+        void locateFromPhoto(spot);
+      } else if (Platform.OS === 'android' && !loc?.custom) {
+        // Không rõ nơi chụp: bỏ quán tự chọn theo GPS hiện tại (giữ quán mở camera từ đó), vẫn giữ danh sách gợi ý
+        photoSpotUnknown.current = true;
+        setChoice((prev) => (prev?.kind === 'existing' && prev.place.id !== presetPlace?.id ? null : prev));
+      }
+    } catch (e) {
+      console.warn('Không mở được ảnh:', e);
+      appAlert('Không mở được ảnh', friendlyError(e));
+    } finally {
+      picking.current = false;
+      if (mounted.current) setCapturing(false);
     }
   };
 
@@ -243,10 +454,11 @@ export default function CameraScreen() {
     setElapsed(0);
     setRecording(true);
     try {
-      const result = await camera.recordAsync({ maxDuration: MAX_VIDEO_SECONDS, maxFileSize: 18 * 1024 * 1024 });
+      const result = await camera.recordAsync({ maxDuration: MAX_VIDEO_SECONDS, maxFileSize: MAX_VIDEO_BYTES });
       if (result?.uri) setVideoUri(result.uri);
-    } catch (e: any) {
-      appAlert('Không quay được video', e?.message ?? String(e));
+    } catch (e) {
+      console.warn('Không quay được video:', e);
+      appAlert('Không quay được video', friendlyError(e));
     } finally {
       setRecording(false);
     }
@@ -278,13 +490,95 @@ export default function CameraScreen() {
     setRating(0);
     setDish('');
     setPriceText('');
+    photoSpotUnknown.current = false;
   };
+
+  /** Bấm huỷ ảnh: bỏ ảnh, và nếu đang dùng vị trí trong ảnh thư viện thì quay về vị trí GPS */
+  const cancelCapture = () => {
+    const spotWasUnknown = photoSpotUnknown.current;
+    discard();
+    leavePhotoLocation();
+    // Bỏ ảnh thư viện không rõ nơi chụp → chụp mới thì lại gợi ý quán gần nhất như lúc mở camera
+    const nearest = nearby[0];
+    if (spotWasUnknown && nearest && !loc?.custom) {
+      setChoice((prev) => prev ?? { kind: 'existing', place: nearest });
+    }
+  };
+
+  // Gợi ý món + giá hay gặp ở quán đang chọn (tải trước cả khi chưa chụp để hiện ngay)
+  const hintPlaceId = choice?.kind === 'existing' ? choice.place.id : null;
+  const [hintState, setHintState] = useState<{ placeId: string; list: DishHint[] } | null>(null);
+  useEffect(() => {
+    if (!hintPlaceId) return;
+    let active = true;
+    fetchDishHints(hintPlaceId)
+      .then((list) => {
+        if (active) setHintState({ placeId: hintPlaceId, list });
+      })
+      .catch((e) => console.warn('Không tải được gợi ý món:', e));
+    return () => {
+      active = false;
+    };
+  }, [hintPlaceId]);
+  const dishHints = hintPlaceId && hintState?.placeId === hintPlaceId ? hintState.list : [];
+  const dishKey = dish.trim().toLowerCase();
+
+  const pickHint = (hint: DishHint) => {
+    setDish(hint.dish);
+    if (!priceText.trim() && hint.price) setPriceText(formatMoney(hint.price).replace(/đ$/, ''));
+  };
+
+  // Ảnh / video tạm trong cache: bỏ ảnh, gửi xong hay đóng camera → xoá file (đang gửi thì bước gửi tự dọn)
+  useEffect(
+    () => () => {
+      if (!sendingRef.current) deleteTempFile(photoUri);
+    },
+    [photoUri]
+  );
+  useEffect(
+    () => () => {
+      if (!sendingRef.current) deleteTempFile(videoUri);
+    },
+    [videoUri]
+  );
+
+  // Đã nhập / chỉnh gì đó ngoài tấm ảnh → hỏi trước khi bỏ
+  const hasDraft =
+    captured &&
+    !!(
+      videoUri ||
+      caption.trim() ||
+      dish.trim() ||
+      priceText.trim() ||
+      rating > 0 ||
+      isEdited(edit) ||
+      (choice?.kind === 'new' && newPlaceName.trim())
+    );
+
+  const confirmDiscard = (onDiscard: () => void) =>
+    appAlert(videoUri ? 'Bỏ video này?' : 'Bỏ ảnh này?', undefined, [
+      { text: 'Thôi', style: 'cancel' },
+      { text: 'Bỏ', style: 'destructive', onPress: onDiscard },
+    ]);
+
+  // Đóng camera (nút X, nút Back của Android, web) khi đang có bản nháp → hỏi trước
+  usePreventRemove(hasDraft && !sending, ({ repeat }) =>
+    confirmDiscard(() => {
+      discard();
+      repeat();
+    })
+  );
 
   const send = async (photoEdit: PhotoEdit = edit): Promise<void> => {
     if (!captured || sending) return;
     // Cú chạm để đóng bàn phím lỡ rơi trúng nút Gửi → bỏ qua, chưa gửi
     if (keyboard.visible || keyboard.justHidden()) {
       Keyboard.dismiss();
+      return;
+    }
+    // Premium hết hạn sau khi quay → mời gia hạn, không tải video lên để rồi bị server từ chối
+    if (videoUri && !isPremiumUntil(premiumUntil)) {
+      needPremiumForVideo();
       return;
     }
     // Đã thử hiệu ứng Premium mà chưa có Premium → mua, hoặc gửi bản bỏ hiệu ứng đó
@@ -304,17 +598,23 @@ export default function CameraScreen() {
       ]);
       return;
     }
-    const price = priceText.trim() ? parseAmount(priceText) : null;
-    if (priceText.trim() && (price === null || price > MAX_AMOUNT)) {
-      appAlert('Giá chưa hợp lệ', 'Nhập giá như 50000, 50k hoặc 1.5tr, hoặc để trống.');
+    // Ô món / giá chỉ hiện khi đã chọn quán → bỏ quán thì không gửi (cũng không kiểm tra) món / giá đang ẩn.
+    // Vẫn giữ chữ đã gõ để chọn lại quán là có lại.
+    const withPlace = !!choice;
+    const price = withPlace && priceText.trim() ? parseAmount(priceText) : null;
+    if (withPlace && priceText.trim() && (price === null || price > MAX_AMOUNT)) {
+      appAlert('Giá chưa hợp lệ');
       return;
     }
     if (choice?.kind === 'new' && !newPlaceName.trim()) {
-      appAlert('Thiếu tên quán', 'Nhập tên quán để ghim lên bản đồ nhé!');
+      appAlert('Thiếu tên quán');
       return;
     }
 
     setSending(true);
+    sendingRef.current = true;
+    // Ảnh tạm tạo riêng cho lần gửi này (ảnh đã chỉnh / ảnh bìa video) → xoá khi gửi xong
+    let upload: string | null = null;
     try {
       let placeId: string | null = null;
       if (choice?.kind === 'existing') {
@@ -329,19 +629,16 @@ export default function CameraScreen() {
         }
       }
       if (choice?.kind === 'new' && loc && !placeId) {
-        const created = await contributeNewPlace(
-          newPlaceName,
-          loc.latitude,
-          loc.longitude,
-          loc.address,
-          newPlaceTags
-        );
+        // Địa chỉ của vị trí đang dùng chưa tra xong → đợi nốt
+        const pending = pendingAddress.current;
+        const address = loc.address || (pending && sameSpot(pending, loc) ? await pending.promise : '');
+        const created = await contributeNewPlace(newPlaceName, loc.latitude, loc.longitude, address, newPlaceTags);
         placeId = created.id;
         // Giờ mở cửa là tuỳ chọn; lưu lỗi (vd server chưa bật) không làm hỏng lần check-in
         if (newPlaceHours.trim()) {
           await setPlaceInfo(created.id, { open_hours: newPlaceHours.trim(), price_level: null }).catch(() => {});
         }
-        const added = { id: created.id, name: created.name, distance_meters: 0 };
+        const added: PlaceOption = { id: created.id, name: created.name };
         setNearby((prev) => [added, ...prev]);
         setChoice({ kind: 'existing', place: added });
         setNewPlaceName('');
@@ -350,41 +647,74 @@ export default function CameraScreen() {
       }
 
       // Video: ảnh bìa = khung hình đầu. Ảnh: áp bộ lọc + chỉnh sửa
-      const localUri = videoUri ? await videoPoster(videoUri) : await applyEdit(photoUri!, photoEdit, premium ? 92 : 80, outline);
+      upload = videoUri ? await videoPoster(videoUri) : await applyEdit(photoUri!, photoEdit, premium ? 92 : 80, outline);
       const postId = await createPost({
-        localUri,
+        localUri: upload,
         videoUri,
         caption,
         placeId,
-        lat: loc?.latitude,
-        lng: loc?.longitude,
-        dish,
-        price,
+        // Món / giá đi kèm quán: bài không gắn quán thì không lưu
+        dish: placeId ? dish : '',
+        price: placeId ? price : null,
       });
-      // Chấm sao nhanh → thành 1 đánh giá mới của tôi, gắn với đúng món vừa check-in.
-      // (Server chưa chạy SQL gắn món thì lưu đánh giá không gắn, không để mất sao.)
+      // Chấm sao nhanh → thành 1 đánh giá mới của tôi, gắn với đúng món vừa check-in
+      let reviewSaved = true;
       if (placeId && rating > 0) {
-        await saveReview(placeId, rating, undefined, undefined, postId)
-          .catch(() => saveReview(placeId, rating))
-          .catch((e) => console.warn('Không lưu được đánh giá:', e?.message ?? e));
+        try {
+          await saveReview(placeId, rating, undefined, undefined, postId);
+        } catch (e) {
+          // saveReview đổi lỗi "server chưa có cột post_id" thành lỗi thường (không có code) → lưu lại không gắn món.
+          // Lỗi từ server / mạng (có code: đủ 10 đánh giá ở quán, mất mạng…) thì không thử lại mà báo người dùng.
+          const linkMissing = !!postId && e instanceof Error && !('code' in e);
+          try {
+            if (!linkMissing) throw e;
+            await saveReview(placeId, rating);
+          } catch (e2: any) {
+            console.warn('Không lưu được đánh giá:', e2?.message ?? e2);
+            reviewSaved = false;
+          }
+        }
       }
-      discard();
+      // Gửi xong: ảnh / video tạm hết dùng, cho phép xoá như lúc bỏ ảnh
+      sendingRef.current = false;
+      if (mounted.current) discard();
+      // Món vừa ghi → lần sau gợi ý món của quán có cả món này
+      if (placeId && dish.trim()) forgetDishHints(placeId);
+      // Hôm nay đã đăng → bỏ nhắc check-in / nhắc giữ chuỗi của hôm nay (không bắt người dùng đợi)
+      syncReminders({ postedToday: true }).catch((e) => console.warn('Không cập nhật được lời nhắc:', e));
       // Vừa đăng ảnh → hỏi quyền báo khi bạn bè thả tim / bình luận
       askPushAtGoodMoment();
       refreshWidget();
-      // Đóng camera → mở Bảng tin để thấy món vừa đăng
-      goBack();
-      router.navigate('/feed');
+      // Đóng camera → mở Bảng tin, cuộn tới món vừa đăng (nếu người dùng chưa tự rời camera)
+      if (mounted.current) {
+        goBack();
+        router.navigate(postId ? { pathname: '/feed', params: { post: postId } } : '/feed');
+      }
+      if (!reviewSaved) appAlert('Chưa lưu được đánh giá');
     } catch (e: any) {
-      if (!handlePremiumError(e)) appAlert('Gửi thất bại', e?.message ?? String(e));
+      // Premium hết hạn khi gửi video: server chặn bài (hint premium_required) hoặc kho video từ chối file (lỗi quyền RLS)
+      if (videoUri && (e?.hint === 'premium_required' || /row-level security/i.test(e?.message ?? ''))) {
+        needPremiumForVideo();
+      } else if (!handlePremiumError(e)) {
+        console.warn('Gửi check-in lỗi:', e);
+        appAlert('Gửi thất bại', friendlyError(e));
+      }
     } finally {
+      sendingRef.current = false;
+      if (upload && upload !== photoUri) deleteTempFile(upload);
+      // Đã rời camera giữa lúc gửi → không còn ai dùng ảnh / video tạm
+      if (!mounted.current) {
+        deleteTempFile(photoUri);
+        deleteTempFile(videoUri);
+      }
       setSending(false);
     }
   };
 
   if (!permission) return <View style={styles.screen} />;
 
-  if (!permission.granted) {
+  // Chưa có quyền camera vẫn check-in được bằng ảnh có sẵn trong thư viện (không cần quyền)
+  if (!permission.granted && !captured) {
     const settings = mustOpenSettings(permission);
     return (
       <View style={[styles.screen, styles.permission]}>
@@ -395,12 +725,20 @@ export default function CameraScreen() {
         </View>
         <Ionicons name="camera" size={56} color={colors.accent} />
         <Text style={styles.permissionTitle}>Forket cần dùng camera</Text>
-        <Text style={styles.permissionText}>
-          để bạn chụp và chia sẻ món ngon cùng bạn bè.
-        </Text>
-        <Pressable style={styles.primaryBtn} onPress={settings ? openAppSettings : requestPermission}>
-          <Text style={styles.primaryBtnText}>{settings ? 'Mở Cài đặt' : 'Cho phép camera'}</Text>
-        </Pressable>
+        <Button
+          label={settings ? 'Mở Cài đặt' : 'Cho phép camera'}
+          size="lg"
+          onPress={settings ? openAppSettings : requestPermission}
+          disabled={capturing}
+          style={styles.permissionBtn}
+        />
+        <Button
+          label="Chọn từ thư viện"
+          icon="images-outline"
+          variant="ghost"
+          loading={capturing}
+          onPress={() => void pickFromLibrary()}
+        />
       </View>
     );
   }
@@ -411,7 +749,7 @@ export default function CameraScreen() {
       : choice?.kind === 'new'
         ? newPlaceName.trim() || 'Quán mới'
         : loc
-          ? loc.address.split(',')[0] || 'Vị trí hiện tại'
+          ? loc.address.split(',')[0] || (photoLocated ? 'Vị trí trong ảnh' : 'Vị trí hiện tại')
           : locFailed
             ? 'Không có vị trí'
             : 'Đang tìm vị trí…';
@@ -435,13 +773,26 @@ export default function CameraScreen() {
             accessibilityRole="button"
             accessibilityLabel={`Vị trí: ${locationLabel}. Bấm để đổi`}
           >
-            <Ionicons name={loc?.custom ? 'pin' : 'location'} size={14} color={loc?.custom ? colors.caramel : colors.accent} />
+            <Ionicons
+              name={photoLocated ? 'image' : loc?.custom ? 'pin' : 'location'}
+              size={14}
+              color={loc?.custom ? colors.caramel : colors.accent}
+            />
             <Text style={styles.locationText} numberOfLines={1}>
               {locationLabel}
             </Text>
             <Ionicons name="chevron-down" size={14} color={colors.textMuted} />
           </Pressable>
-          <View style={styles.controlSpacer} />
+          {!captured && mode === 'photo' ? (
+            <IconButton
+              icon={flash ? 'flash' : 'flash-off'}
+              label={flash ? 'Tắt đèn flash' : 'Bật đèn flash'}
+              color={flash ? colors.accent : colors.text}
+              onPress={() => setFlash((f) => !f)}
+            />
+          ) : (
+            <View style={styles.topSpacer} />
+          )}
         </View>
 
         <ScrollView
@@ -455,33 +806,29 @@ export default function CameraScreen() {
           {/* Khung ảnh vuông bo góc — chạm vào ảnh để đóng bàn phím */}
           <Pressable
             style={[styles.viewfinder, { width: size, height: size }]}
-            onPress={captured ? Keyboard.dismiss : undefined}
-            disabled={!captured}
+            // Web: bấm vào ô lời nhắn cũng lan lên khung ảnh → dismiss làm ô mất focus ngay (trình duyệt tự bỏ focus khi bấm chỗ khác)
+            onPress={captured && Platform.OS !== 'web' ? Keyboard.dismiss : undefined}
+            disabled={!captured || Platform.OS === 'web'}
             accessible={false}
           >
             {videoUri ? (
               <PostVideo uri={videoUri} />
             ) : photoUri ? (
-              isEdited(edit) ? (
+              // Nét vẽ tay do DrawLayer vẽ đè lên → chỉ vẽ tay thì không cần giải mã ảnh bằng Skia
+              isEdited({ ...edit, strokes: [] }) ? (
                 <FilteredPhoto uri={photoUri} edit={edit} size={size} outline={outline} />
               ) : (
                 <Image source={{ uri: photoUri }} style={StyleSheet.absoluteFill} contentFit="cover" />
               )
             ) : (
-              <View style={StyleSheet.absoluteFill} {...pinchHandlers}>
-                <CameraView
-                  ref={cameraRef}
-                  style={StyleSheet.absoluteFill}
-                  facing={facing}
-                  flash={flash ? 'on' : 'off'}
-                  mirror={facing === 'front'}
-                  zoom={zoom}
-                  mode={mode === 'video' ? 'video' : 'picture'}
-                  videoQuality="720p"
-                  videoBitrate={3_000_000}
-                  mute={!micPermission?.granted}
-                />
-              </View>
+              <ZoomableCamera
+                cameraRef={cameraRef}
+                facing={facing}
+                flash={flash}
+                mode={mode === 'video' ? 'video' : 'picture'}
+                mute={!micPermission?.granted}
+                locked={recording}
+              />
             )}
 
             {recording && (
@@ -490,18 +837,6 @@ export default function CameraScreen() {
                 <Text style={styles.recText}>
                   0:{String(elapsed).padStart(2, '0')} / 0:{String(MAX_VIDEO_SECONDS).padStart(2, '0')}
                 </Text>
-              </View>
-            )}
-
-            {!captured && zoom > 0.01 && (
-              <View style={styles.zoomWrap} pointerEvents="box-none">
-                <Pressable style={styles.zoomPill} onPress={() => setZoom(0)} accessibilityLabel="Đặt lại zoom">
-                  <Ionicons name="search" size={13} color={colors.onPhoto} />
-                  <View style={styles.zoomTrack}>
-                    <View style={[styles.zoomFill, { width: `${Math.round(zoom * 100)}%` }]} />
-                  </View>
-                  <Text style={styles.zoomText}>Đặt lại</Text>
-                </Pressable>
               </View>
             )}
 
@@ -535,7 +870,9 @@ export default function CameraScreen() {
                 <Pressable
                   style={[styles.toolBtn, panel === 'adjust' && styles.toolBtnOn]}
                   onPress={() => setPanel(panel === 'adjust' ? 'none' : 'adjust')}
+                  accessibilityRole="button"
                   accessibilityLabel="Bộ lọc và chỉnh ảnh"
+                  accessibilityState={{ selected: panel === 'adjust' }}
                   hitSlop={6}
                 >
                   <Ionicons name="color-filter" size={22} color={panel === 'adjust' ? colors.onAccent : colors.onPhoto} />
@@ -543,7 +880,9 @@ export default function CameraScreen() {
                 <Pressable
                   style={[styles.toolBtn, panel === 'draw' && styles.toolBtnOn]}
                   onPress={() => setPanel(panel === 'draw' ? 'none' : 'draw')}
+                  accessibilityRole="button"
                   accessibilityLabel="Vẽ lên ảnh"
+                  accessibilityState={{ selected: panel === 'draw' }}
                   hitSlop={6}
                 >
                   <Ionicons name="brush" size={20} color={panel === 'draw' ? colors.onAccent : colors.onPhoto} />
@@ -573,51 +912,15 @@ export default function CameraScreen() {
 
           {/* Vẽ tay: màu, cỡ nét, hoàn tác */}
           {photoUri && FILTERS_SUPPORTED && panel === 'draw' && (
-            <View style={styles.drawCard}>
-              <View style={styles.swatchRow}>
-                {DRAW_COLORS.map((c) => (
-                  <Pressable
-                    key={c}
-                    onPress={() => setDrawColor(c)}
-                    hitSlop={4}
-                    accessibilityLabel={`Màu ${c}`}
-                    accessibilityState={{ selected: drawColor === c }}
-                    style={[styles.swatchRing, drawColor === c && styles.swatchRingOn]}
-                  >
-                    <View style={[styles.swatch, { backgroundColor: c }]} />
-                  </Pressable>
-                ))}
-              </View>
-              <View style={styles.drawFooter}>
-                <View style={styles.sizeGroup}>
-                  {DRAW_WIDTHS.map((w) => (
-                    <Pressable
-                      key={w}
-                      onPress={() => setDrawWidth(w)}
-                      hitSlop={4}
-                      accessibilityLabel="Cỡ nét"
-                      accessibilityState={{ selected: drawWidth === w }}
-                      style={[styles.widthBtn, drawWidth === w && styles.widthBtnOn]}
-                    >
-                      <View style={{ width: 6 + w * 500, height: 6 + w * 500, borderRadius: 20, backgroundColor: colors.text }} />
-                    </Pressable>
-                  ))}
-                </View>
-                <View style={styles.drawActions}>
-                  <Pressable
-                    style={[styles.drawAction, edit.strokes.length === 0 && styles.dimmed]}
-                    disabled={edit.strokes.length === 0}
-                    onPress={() => setEdit((prev) => ({ ...prev, strokes: prev.strokes.slice(0, -1) }))}
-                    accessibilityLabel="Hoàn tác nét vẽ"
-                  >
-                    <Ionicons name="return-up-back" size={24} color={colors.text} />
-                  </Pressable>
-                  <Pressable style={styles.drawDone} onPress={() => setPanel('none')}>
-                    <Text style={styles.drawDoneText}>Xong</Text>
-                  </Pressable>
-                </View>
-              </View>
-            </View>
+            <DrawTools
+              color={drawColor}
+              width={drawWidth}
+              onColor={setDrawColor}
+              onWidth={setDrawWidth}
+              canUndo={edit.strokes.length > 0}
+              onUndo={() => setEdit((prev) => ({ ...prev, strokes: prev.strokes.slice(0, -1) }))}
+              onDone={() => setPanel('none')}
+            />
           )}
 
           {/* Chọn quán (chỉ hiện sau khi chụp; ẩn khi đang chỉnh ảnh / vẽ cho gọn) */}
@@ -635,7 +938,7 @@ export default function CameraScreen() {
                     <Chip
                       key={p.id}
                       icon="restaurant"
-                      label={`${p.name} · ${Math.round(p.distance_meters)}m`}
+                      label={p.distance_meters != null ? `${p.name} · ${Math.round(p.distance_meters)}m` : p.name}
                       selected={selected}
                       onPress={() => setChoice(selected ? null : { kind: 'existing', place: p })}
                     />
@@ -655,7 +958,7 @@ export default function CameraScreen() {
                   style={styles.newPlaceInput}
                   value={newPlaceName}
                   onChangeText={setNewPlaceName}
-                  placeholder="Tên quán (VD: Bún bò cô Ba)"
+                  placeholder="Tên quán"
                   placeholderTextColor={colors.textMuted}
                   returnKeyType="done"
                   submitBehavior="blurAndSubmit"
@@ -668,7 +971,7 @@ export default function CameraScreen() {
                   style={styles.newPlaceInput}
                   value={newPlaceHours}
                   onChangeText={setNewPlaceHours}
-                  placeholder="Giờ mở cửa (không bắt buộc), vd 06:00 – 21:00"
+                  placeholder="Giờ mở cửa"
                   placeholderTextColor={colors.textMuted}
                   maxLength={80}
                   returnKeyType="done"
@@ -681,7 +984,7 @@ export default function CameraScreen() {
                     style={[styles.newPlaceInput, styles.dishInput]}
                     value={dish}
                     onChangeText={setDish}
-                    placeholder="Món bạn ăn (không bắt buộc)"
+                    placeholder="Món"
                     placeholderTextColor={colors.textMuted}
                     maxLength={60}
                     returnKeyType="next"
@@ -690,7 +993,7 @@ export default function CameraScreen() {
                     style={[styles.newPlaceInput, styles.priceInput]}
                     value={priceText}
                     onChangeText={setPriceText}
-                    placeholder="Giá, vd 50k"
+                    placeholder="Giá"
                     placeholderTextColor={colors.textMuted}
                     keyboardType="numbers-and-punctuation"
                     maxLength={14}
@@ -698,6 +1001,25 @@ export default function CameraScreen() {
                     submitBehavior="blurAndSubmit"
                   />
                 </View>
+              )}
+              {/* Món hay gọi ở quán này: chạm để điền món (và giá nếu chưa nhập) */}
+              {choice && dishHints.length > 0 && (
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={styles.chips}
+                  keyboardShouldPersistTaps="handled"
+                >
+                  {dishHints.map((hint) => (
+                    <Chip
+                      key={hint.dish}
+                      label={hint.price ? `${hint.dish} · ${shortPrice(hint.price)}` : hint.dish}
+                      accessibilityLabel={hint.price ? `${hint.dish}, ${formatMoney(hint.price)}` : hint.dish}
+                      selected={dishKey === hint.dish.toLowerCase()}
+                      onPress={() => pickHint(hint)}
+                    />
+                  ))}
+                </ScrollView>
               )}
               {choice && (
                 <View style={styles.ratingRow}>
@@ -707,11 +1029,13 @@ export default function CameraScreen() {
               )}
               {choice?.kind === 'new' && loc && (
                 <Text style={[styles.gpsHint, !loc.custom && loc.accuracy > 50 && styles.gpsHintWarn]}>
-                  {loc.custom
-                    ? 'Ghim theo địa chỉ đã chọn'
-                    : loc.accuracy > 50
-                      ? `GPS lệch ±${Math.round(loc.accuracy)}m`
-                      : `GPS chính xác ±${Math.round(loc.accuracy)}m`}
+                  {photoLocated
+                    ? 'Ghim theo vị trí trong ảnh'
+                    : loc.custom
+                      ? 'Ghim theo địa chỉ đã chọn'
+                      : loc.accuracy > 50
+                        ? `GPS lệch ±${Math.round(loc.accuracy)}m`
+                        : `GPS chính xác ±${Math.round(loc.accuracy)}m`}
                 </Text>
               )}
             </View>
@@ -721,15 +1045,21 @@ export default function CameraScreen() {
         {/* Hàng nút điều khiển. Đang gõ phím → chỉ hiện nút "Xong", không hiện nút Gửi */}
         <View style={styles.controls}>
           {captured && keyboard.visible ? (
-            <Pressable style={styles.doneBtn} onPress={Keyboard.dismiss}>
-              <Ionicons name="checkmark" size={18} color={colors.onAccent} />
-              <Text style={styles.doneText}>Xong</Text>
-            </Pressable>
+            <Button label="Xong" icon="checkmark" onPress={Keyboard.dismiss} />
           ) : captured ? (
             <>
-              <IconButton icon="close" label="Huỷ ảnh" size={28} large onPress={discard} disabled={sending} />
+              <IconButton
+                icon="close"
+                label="Huỷ ảnh"
+                size={28}
+                large
+                onPress={() => (hasDraft ? confirmDiscard(cancelCapture) : cancelCapture())}
+                disabled={sending}
+              />
               <Pressable
+                accessibilityRole="button"
                 accessibilityLabel="Gửi"
+                accessibilityState={{ busy: sending, disabled: sending }}
                 style={({ pressed }) => [styles.sendBtn, pressed && styles.pressed]}
                 onPress={() => send()}
                 disabled={sending}
@@ -744,19 +1074,21 @@ export default function CameraScreen() {
             </>
           ) : (
             <>
+              {/* Check-in muộn bằng ảnh có sẵn (chỉ ảnh, không video) */}
               {mode === 'photo' ? (
                 <IconButton
-                  icon={flash ? 'flash' : 'flash-off'}
-                  label="Đèn flash"
+                  icon="images"
+                  label="Chọn từ thư viện"
                   size={24}
                   large
-                  color={flash ? colors.accent : colors.text}
-                  onPress={() => setFlash((f) => !f)}
+                  disabled={capturing}
+                  onPress={() => void pickFromLibrary()}
                 />
               ) : (
                 <View style={styles.controlSpacer} />
               )}
               <Pressable
+                accessibilityRole="button"
                 accessibilityLabel={mode === 'video' ? (recording ? 'Dừng quay' : 'Quay video') : 'Chụp ảnh'}
                 style={({ pressed }) => [
                   styles.shutterRing,
@@ -786,22 +1118,15 @@ export default function CameraScreen() {
 
         {/* Ảnh / Video (video: Premium) */}
         {!captured && canVideo && (
-          <View style={styles.modeRow}>
-            {(['photo', 'video'] as const).map((m) => (
-              <Pressable
-                key={m}
-                style={[styles.modeBtn, mode === m && styles.modeBtnActive]}
-                onPress={() => switchMode(m)}
-                disabled={recording}
-                accessibilityRole="button"
-                accessibilityState={{ selected: mode === m }}
-              >
-                {m === 'video' && !premium && <Ionicons name="lock-closed" size={11} color={colors.textMuted} />}
-                <Text style={[styles.modeText, mode === m && styles.modeTextActive]}>
-                  {m === 'photo' ? 'Ảnh' : 'Video'}
-                </Text>
-              </Pressable>
-            ))}
+          <View style={[styles.modeRow, recording && styles.dimmed]} pointerEvents={recording ? 'none' : 'auto'}>
+            <SegmentedControl
+              options={[
+                { key: 'photo', label: 'Ảnh' },
+                { key: 'video', label: 'Video', icon: premium ? undefined : 'lock-closed' },
+              ]}
+              value={mode}
+              onChange={switchMode}
+            />
           </View>
         )}
       </View>
@@ -809,7 +1134,7 @@ export default function CameraScreen() {
         visible={locSheetOpen}
         onClose={() => setLocSheetOpen(false)}
         current={loc}
-        onUseGps={useGps}
+        onUseGps={() => relocateByGps()}
         onPickAddress={pickAddress}
         onPickPlace={pickSavedPlace}
       />
@@ -843,19 +1168,6 @@ const styles = StyleSheet.create({
   centerScroll: { flex: 1 },
   center: { flexGrow: 1, alignItems: 'center', justifyContent: 'center', gap: 14 },
   pillPressed: { opacity: 0.8 },
-  zoomWrap: { position: 'absolute', left: 0, right: 0, bottom: 14, alignItems: 'center' },
-  zoomPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    backgroundColor: colors.overlay,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: radius.pill,
-  },
-  zoomTrack: { width: 80, height: 4, borderRadius: 2, backgroundColor: 'rgba(255,255,255,0.3)', overflow: 'hidden' },
-  zoomFill: { height: 4, backgroundColor: colors.onPhoto },
-  zoomText: { color: colors.onPhoto, fontWeight: '700', fontSize: 12 },
   toolBtns: { position: 'absolute', top: 14, right: 14, gap: 10 },
   toolBtn: {
     width: 42,
@@ -866,59 +1178,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   toolBtnOn: { backgroundColor: colors.accent },
-  drawCard: {
-    alignSelf: 'stretch',
-    marginHorizontal: 16,
-    padding: 14,
-    gap: 12,
-    borderRadius: radius.card,
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.border,
-  },
-  swatchRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  swatchRing: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    borderWidth: 2,
-    borderColor: 'transparent',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  swatchRingOn: { borderColor: colors.accent },
-  swatch: { width: 28, height: 28, borderRadius: 14, borderWidth: 1, borderColor: colors.border },
-  drawFooter: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  sizeGroup: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  widthBtn: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: colors.surfaceHigh,
-    borderWidth: 2,
-    borderColor: 'transparent',
-  },
-  widthBtnOn: { borderColor: colors.accent },
-  drawActions: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  drawAction: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    backgroundColor: colors.surfaceHigh,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
   dimmed: { opacity: 0.4 },
-  drawDone: {
-    backgroundColor: colors.accent,
-    paddingHorizontal: 22,
-    height: 44,
-    borderRadius: radius.pill,
-    justifyContent: 'center',
-  },
-  drawDoneText: { color: colors.onAccent, fontWeight: '800', fontSize: 15 },
   viewfinder: {
     borderRadius: radius.viewfinder,
     overflow: 'hidden',
@@ -957,16 +1217,6 @@ const styles = StyleSheet.create({
     height: 44,
     fontSize: 15,
   },
-  doneBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    backgroundColor: colors.accent,
-    paddingHorizontal: 22,
-    height: 48,
-    borderRadius: radius.pill,
-  },
-  doneText: { color: colors.onAccent, fontWeight: '800', fontSize: 16 },
   ratingRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -989,6 +1239,7 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
   },
   controlSpacer: { width: 52 },
+  topSpacer: { width: ICON_BUTTON_SIZE },
   shutterRing: {
     width: 84,
     height: 84,
@@ -1016,19 +1267,7 @@ const styles = StyleSheet.create({
   },
   recDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: colors.danger },
   recText: { color: colors.onPhoto, fontWeight: '700', fontSize: 13, fontVariant: ['tabular-nums'] },
-  modeRow: { flexDirection: 'row', justifyContent: 'center', gap: 6, paddingBottom: 4 },
-  modeBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: 16,
-    paddingVertical: 8,
-    borderRadius: radius.pill,
-    minHeight: 36,
-  },
-  modeBtnActive: { backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border },
-  modeText: { color: colors.textMuted, fontWeight: '700', fontSize: 14 },
-  modeTextActive: { color: colors.text },
+  modeRow: { alignSelf: 'center', width: 220, paddingBottom: 4 },
   sendBtn: {
     width: 84,
     height: 84,
@@ -1041,13 +1280,5 @@ const styles = StyleSheet.create({
   permission: { alignItems: 'center', justifyContent: 'center', padding: 32, gap: 12 },
   permissionClose: { position: 'absolute', left: 16 },
   permissionTitle: { color: colors.text, fontSize: 22, fontWeight: '800', textAlign: 'center' },
-  permissionText: { color: colors.textMuted, fontSize: 15, textAlign: 'center' },
-  primaryBtn: {
-    marginTop: 12,
-    backgroundColor: colors.accent,
-    paddingHorizontal: 28,
-    paddingVertical: 14,
-    borderRadius: radius.pill,
-  },
-  primaryBtnText: { color: colors.onAccent, fontWeight: '800', fontSize: 16 },
+  permissionBtn: { alignSelf: 'center', marginTop: 12 },
 });

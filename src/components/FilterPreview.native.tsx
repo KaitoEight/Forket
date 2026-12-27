@@ -7,15 +7,16 @@ import {
   Image as SkiaImage,
   RadialGradient,
   Rect,
-  useImage,
+  Skia,
   vec,
   type SkImage,
 } from '@shopify/react-native-skia';
-import { useMemo, useState, type ComponentProps } from 'react';
+import { useEffect, useMemo, useState, type ComponentProps } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 
 import { AdjustSlider } from '@/components/AdjustSlider';
 import { Text } from '@/components/AppText';
+import { SegmentedControl, type SegmentOption } from '@/components/ui/SegmentedControl';
 import { colors, radius } from '@/constants/theme';
 import { drawDoodle } from '@/lib/doodleDraw';
 import { OUTLINE_SUPPORTED } from '@/lib/foodOutline';
@@ -37,6 +38,57 @@ export const FILTERS_SUPPORTED = true;
 export type OutlineStatus = 'idle' | 'loading' | 'ready' | 'none';
 
 type IconName = ComponentProps<typeof Ionicons>['name'];
+
+// ---------- Ảnh gốc giải mã 1 lần ----------
+// Ảnh xem trước và các ô bộ lọc dùng chung 1 ảnh đã giải mã (ảnh full-res 1080–2048px, giải mã 2 lần là tốn gấp đôi bộ nhớ)
+
+type DecodedImage = { image: SkImage | null; promise: Promise<SkImage | null>; users: number };
+const decodedImages = new Map<string, DecodedImage>();
+
+function acquireImage(uri: string) {
+  let entry = decodedImages.get(uri);
+  if (!entry) {
+    const created: DecodedImage = {
+      image: null,
+      users: 0,
+      promise: Skia.Data.fromURI(uri)
+        .then((data) => Skia.Image.MakeImageFromEncoded(data))
+        .catch(() => null),
+    };
+    created.promise.then((image) => {
+      created.image = image;
+    });
+    decodedImages.set(uri, created);
+    entry = created;
+  }
+  entry.users += 1;
+  return entry;
+}
+
+function releaseImage(uri: string, entry: DecodedImage) {
+  entry.users -= 1;
+  // Đợi chút rồi mới bỏ: ảnh xem trước và bảng chỉnh hay tắt / mở nối nhau
+  setTimeout(() => {
+    if (entry.users <= 0 && decodedImages.get(uri) === entry) decodedImages.delete(uri);
+  }, 1000);
+}
+
+function useSharedImage(uri: string): SkImage | null {
+  // Đã có nơi khác giải mã xong → dùng ngay, không nháy trống
+  const [loaded, setLoaded] = useState(() => ({ uri, image: decodedImages.get(uri)?.image ?? null }));
+  useEffect(() => {
+    const entry = acquireImage(uri);
+    let active = true;
+    entry.promise.then((image) => {
+      if (active) setLoaded((prev) => (prev.uri === uri && prev.image === image ? prev : { uri, image }));
+    });
+    return () => {
+      active = false;
+      releaseImage(uri, entry);
+    };
+  }, [uri]);
+  return loaded.uri === uri ? loaded.image : null;
+}
 
 function Picture({ image, matrix, size }: { image: SkImage; matrix: Matrix | null; size: number }) {
   return (
@@ -85,7 +137,7 @@ export function FilteredPhoto({
   size: number;
   outline?: FoodOutline | null;
 }) {
-  const image = useImage(uri);
+  const image = useSharedImage(uri);
   if (!image) return null;
   return (
     <Canvas style={{ width: size, height: size }}>
@@ -131,7 +183,7 @@ export function PhotoEditPanel({
   outlineStatus: OutlineStatus;
   onNeedOutline: () => void;
 }) {
-  const image = useImage(uri);
+  const image = useSharedImage(uri);
   const [tab, setTab] = useState<Tab>('filter');
   const [tool, setTool] = useState<AdjustKey>('brightness');
 
@@ -142,10 +194,10 @@ export function PhotoEditPanel({
   const doodles = DOODLES.filter(visible);
   const current = tools.find((t) => t.key === tool) ?? tools[0];
 
-  const tabs: [Tab, string][] = [
-    ['filter', 'Bộ lọc'],
-    ['adjust', 'Chỉnh sửa'],
-    ...(OUTLINE_SUPPORTED ? ([['doodle', 'Vẽ']] as [Tab, string][]) : []),
+  const tabs: SegmentOption<Tab>[] = [
+    { key: 'filter', label: 'Bộ lọc' },
+    { key: 'adjust', label: 'Chỉnh sửa' },
+    ...(OUTLINE_SUPPORTED ? [{ key: 'doodle' as const, label: 'Vẽ' }] : []),
   ];
 
   const pickDoodle = (id: DoodleId) => {
@@ -155,19 +207,7 @@ export function PhotoEditPanel({
 
   return (
     <View style={styles.panel}>
-      <View style={styles.tabs}>
-        {tabs.map(([key, label]) => (
-          <Pressable
-            key={key}
-            onPress={() => setTab(key)}
-            style={[styles.tab, tab === key && styles.tabActive]}
-            accessibilityRole="tab"
-            accessibilityState={{ selected: tab === key }}
-          >
-            <Text style={[styles.tabText, tab === key && styles.tabTextActive]}>{label}</Text>
-          </Pressable>
-        ))}
-      </View>
+      <SegmentedControl options={tabs} value={tab} onChange={setTab} style={styles.tabs} />
 
       {tab === 'filter' ? (
         <>
@@ -206,6 +246,7 @@ export function PhotoEditPanel({
               label="Độ mạnh bộ lọc"
               value={edit.strength}
               min={0}
+              defaultValue={100}
               onChange={(strength) => onChange({ ...edit, strength })}
             />
           )}
@@ -293,18 +334,7 @@ export function PhotoEditPanel({
 
 const styles = StyleSheet.create({
   panel: { width: '100%', gap: 10 },
-  tabs: { flexDirection: 'row', justifyContent: 'center', gap: 6 },
-  tab: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: 16,
-    minHeight: 36,
-    borderRadius: radius.pill,
-  },
-  tabActive: { backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border },
-  tabText: { color: colors.textMuted, fontWeight: '700', fontSize: 14 },
-  tabTextActive: { color: colors.text },
+  tabs: { marginHorizontal: 16 },
   row: { paddingHorizontal: 16, gap: 10 },
   item: { alignItems: 'center', gap: 4, minWidth: THUMB + 4 },
   thumb: {

@@ -30,3 +30,18 @@ export function parseAmount(text: string): number | null {
 }
 
 export const MAX_AMOUNT = 1_000_000_000;
+
+/**
+ * Chia đều `total` cho `count` người: mỗi người `share` (làm tròn xuống tới 1.000đ),
+ * phần lẻ dồn hết vào 1 người (người trả bill) → người đó trả `rest`. Tổng luôn đúng bằng `total`.
+ *   splitEvenly(100000, 3) → { share: 33000, rest: 34000 }
+ * Tổng quá nhỏ để làm tròn tới 1.000đ thì chia tới từng đồng; không đủ 1đ mỗi người → null.
+ */
+export function splitEvenly(total: number, count: number, step = 1_000): { share: number; rest: number } | null {
+  if (!Number.isFinite(total) || total <= 0 || count < 1) return null;
+  const whole = Math.round(total);
+  let share = Math.floor(whole / count / step) * step;
+  if (share <= 0) share = Math.floor(whole / count);
+  if (share <= 0) return null;
+  return { share, rest: whole - share * (count - 1) };
+}

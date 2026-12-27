@@ -61,6 +61,7 @@
     },
     "android": {
       "package": "com.flycody.forket",
+      "googleServicesFile": "./google-services.json",
       "adaptiveIcon": {
         "backgroundColor": "#1E5631",
         "foregroundImage": "./assets/images/android-icon-foreground.png",

@@ -11,13 +11,15 @@ import { IconButton } from '@/components/IconButton';
 import { PhotoViewer } from '@/components/PhotoViewer';
 import { ScreenHeader } from '@/components/SettingsUI';
 import { SHARE_ICON, ShareCardSheet, canShareCard, type ShareCardPost } from '@/components/ShareCardSheet';
-import { colors, radius, shadowSm, statusBarStyle } from '@/constants/theme';
+import { EmptyState } from '@/components/ui/EmptyState';
+import { colors, radius, shadowSm, statusBarStyle, type } from '@/constants/theme';
 import { formatMoney } from '@/lib/money';
 import {
   computeStreak,
   dayKey,
   fetchCheckInDays,
   fetchMonthPosts,
+  fetchOnThisDay,
   monthGrid,
   type DiaryPost,
   type Streak,
@@ -27,11 +29,20 @@ const WEEKDAYS = ['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'];
 const WEEKDAY_NAMES = ['Chủ nhật', 'Thứ Hai', 'Thứ Ba', 'Thứ Tư', 'Thứ Năm', 'Thứ Sáu', 'Thứ Bảy'];
 const GAP = 6;
 
+const two = (n: number) => (n < 10 ? `0${n}` : `${n}`);
+
 function clock(iso: string) {
   const d = new Date(iso);
-  const two = (n: number) => (n < 10 ? `0${n}` : `${n}`);
   return `${two(d.getHours())}:${two(d.getMinutes())}`;
 }
+
+function fullDate(iso: string) {
+  const d = new Date(iso);
+  return `${two(d.getDate())}/${two(d.getMonth() + 1)}/${d.getFullYear()}`;
+}
+
+/** Ảnh đang mở toàn màn hình: ảnh của 1 ngày trong lịch, hoặc dải "Ngày này năm trước" (hiện cả ngày tháng năm) */
+type Viewer = { posts: DiaryPost[]; index: number; title: string; withDate?: boolean };
 
 /** Nhật ký ăn uống: lịch tháng có ảnh từng ngày + chuỗi ngày check-in liên tiếp */
 export default function DiaryScreen() {
@@ -41,9 +52,11 @@ export default function DiaryScreen() {
   const [cursor, setCursor] = useState({ year: now.getFullYear(), month: now.getMonth() });
   const [posts, setPosts] = useState<DiaryPost[]>([]);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [reload, setReload] = useState(0);
   const [streak, setStreak] = useState<Streak | null>(null);
-  const [day, setDay] = useState<string | null>(null);
+  const [memories, setMemories] = useState<DiaryPost[]>([]);
+  const [viewer, setViewer] = useState<Viewer | null>(null);
   const [sharePost, setSharePost] = useState<ShareCardPost | null>(null);
 
   const isCurrentMonth = cursor.year === now.getFullYear() && cursor.month === now.getMonth();
@@ -54,6 +67,10 @@ export default function DiaryScreen() {
     fetchCheckInDays()
       .then((days) => active && setStreak(computeStreak(days)))
       .catch(() => {});
+    // Không có ảnh ngày này ở năm trước / lỗi → không hiện dải
+    fetchOnThisDay()
+      .then((list) => active && setMemories(list))
+      .catch((e) => console.warn('Không tải được "Ngày này năm trước":', e?.message ?? e));
     return () => {
       active = false;
     };
@@ -65,14 +82,18 @@ export default function DiaryScreen() {
       .then((data) => {
         if (!active) return;
         setPosts(data);
-        setError(null);
+        setFailed(false);
       })
-      .catch((e) => active && setError(e?.message ?? String(e)))
+      .catch((e) => {
+        if (!active) return;
+        console.warn('Không tải được nhật ký:', e?.message ?? e);
+        setFailed(true);
+      })
       .finally(() => active && setLoading(false));
     return () => {
       active = false;
     };
-  }, [cursor]);
+  }, [cursor, reload]);
 
   // Ảnh theo từng ngày, mới → cũ (ảnh đầu tiên làm ảnh bìa của ô lịch)
   const byDay = useMemo(() => {
@@ -90,15 +111,22 @@ export default function DiaryScreen() {
   const spent = posts.reduce((sum, p) => sum + (p.price ?? 0), 0);
   const cells = monthGrid(cursor.year, cursor.month);
   const cell = Math.floor((Math.min(width, 560) - 32 - GAP * 6) / 7);
-  const dayPosts = day ? (byDay.get(day) ?? []) : [];
+  const viewerPosts = viewer?.posts ?? [];
 
   const shiftMonth = (delta: number) => {
-    setDay(null);
+    setViewer(null);
     setLoading(true);
+    setFailed(false);
     setCursor((c) => {
       const d = new Date(c.year, c.month + delta, 1);
       return { year: d.getFullYear(), month: d.getMonth() };
     });
+  };
+
+  const retry = () => {
+    setLoading(true);
+    setFailed(false);
+    setReload((n) => n + 1);
   };
 
   const dayTitle = (key: string) => {
@@ -113,6 +141,37 @@ export default function DiaryScreen() {
       <ScreenHeader title="Nhật ký" />
 
       <ScrollView contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 32 }]}>
+        {memories.length > 0 && (
+          <View style={styles.memories}>
+            <Text style={styles.memoriesTitle} accessibilityRole="header">
+              Ngày này năm trước
+            </Text>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.memoryRow}>
+              {memories.map((p, i) => {
+                const year = new Date(p.created_at).getFullYear();
+                return (
+                  <Pressable
+                    key={p.id}
+                    onPress={() => setViewer({ posts: memories, index: i, title: 'Ngày này năm trước', withDate: true })}
+                    accessibilityRole="button"
+                    accessibilityLabel={[`Năm ${year}`, p.place?.name, p.dish].filter(Boolean).join(', ')}
+                    style={({ pressed }) => [styles.memory, pressed && styles.pressed]}
+                  >
+                    <Image
+                      source={{ uri: p.thumb_url ?? p.image_url }}
+                      style={StyleSheet.absoluteFill}
+                      contentFit="cover"
+                      transition={120}
+                    />
+                    <View style={styles.memoryShade} />
+                    <Text style={styles.memoryYear}>{year}</Text>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+          </View>
+        )}
+
         <View style={styles.streakCard}>
           <View style={styles.streakMain}>
             <View style={[styles.flame, streak?.today ? styles.flameOn : styles.flameOff]}>
@@ -129,7 +188,7 @@ export default function DiaryScreen() {
           </View>
           <View style={styles.divider} />
           <View style={styles.streakBest}>
-            <Text style={styles.streakValue}>{streak ? streak.best : '–'}</Text>
+            <Text style={styles.streakValue}>{streak ? `${streak.best} ngày` : '–'}</Text>
             <Text style={styles.streakLabel}>Kỷ lục</Text>
           </View>
         </View>
@@ -156,8 +215,13 @@ export default function DiaryScreen() {
           <Mini value={spent > 0 ? formatMoney(spent) : '–'} label="Chi tiêu" />
         </View>
 
-        {error ? (
-          <Text style={styles.error}>{`Không tải được: ${error}`}</Text>
+        {failed ? (
+          <EmptyState
+            compact
+            icon="cloud-offline-outline"
+            title="Không tải được"
+            action={{ label: 'Thử lại', icon: 'refresh', onPress: retry }}
+          />
         ) : (
           <View>
             <View style={styles.weekRow}>
@@ -179,7 +243,10 @@ export default function DiaryScreen() {
                   <Pressable
                     key={key}
                     disabled={future || (!list && !isToday)}
-                    onPress={() => (list ? setDay(key) : router.push('/camera'))}
+                    onPress={() =>
+                      list ? setViewer({ posts: list, index: 0, title: dayTitle(key) }) : router.push('/camera')
+                    }
+                    accessibilityRole={list || isToday ? 'button' : undefined}
                     accessibilityLabel={
                       list
                         ? `${date.getDate()} tháng ${date.getMonth() + 1}, ${list.length} ảnh`
@@ -227,25 +294,28 @@ export default function DiaryScreen() {
       </ScrollView>
 
       <PhotoViewer
-        photos={dayPosts}
-        index={day ? 0 : null}
-        title={day ? dayTitle(day) : undefined}
-        onClose={() => setDay(null)}
+        photos={viewerPosts}
+        index={viewer ? viewer.index : null}
+        title={viewer?.title}
+        onClose={() => setViewer(null)}
         footer={(photo) => {
-          const post = dayPosts.find((p) => p.id === photo.id);
+          const post = viewerPosts.find((p) => p.id === photo.id);
           if (!post) return null;
           const dish = post.dish ? `${post.dish}${post.price ? ` · ${formatMoney(post.price)}` : ''}` : null;
+          const when = viewer?.withDate ? fullDate(post.created_at) : clock(post.created_at);
           return (
             <View style={styles.viewerFooter}>
               <Text style={styles.viewerMeta} numberOfLines={2}>
-                {[clock(post.created_at), post.place?.name, dish].filter(Boolean).join(' · ')}
+                {[when, post.place?.name, dish].filter(Boolean).join(' · ')}
               </Text>
               {canShareCard && (
                 <Pressable
                   style={({ pressed }) => [styles.viewerShare, pressed && styles.pressed]}
+                  accessibilityRole="button"
+                  accessibilityLabel="Chia sẻ"
                   onPress={() => {
                     // Đóng bảng xem ảnh trước, để thẻ chia sẻ không bị nằm dưới Modal
-                    setDay(null);
+                    setViewer(null);
                     setTimeout(() => setSharePost(post), 300);
                   }}
                 >
@@ -277,6 +347,28 @@ function Mini({ value, label }: { value: string; label: string }) {
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.bg },
   content: { paddingHorizontal: 16, paddingTop: 8, gap: 16, alignSelf: 'center', width: '100%', maxWidth: 560 },
+  memories: { gap: 8 },
+  memoriesTitle: { ...type.overline, color: colors.textMuted, marginLeft: 4 },
+  memoryRow: { gap: 8 },
+  memory: {
+    width: 92,
+    height: 92,
+    borderRadius: radius.md,
+    borderCurve: 'continuous',
+    overflow: 'hidden',
+    backgroundColor: colors.surfaceHigh,
+  },
+  memoryShade: { position: 'absolute', left: 0, right: 0, bottom: 0, height: 32, backgroundColor: 'rgba(0,0,0,0.28)' },
+  memoryYear: {
+    position: 'absolute',
+    left: 8,
+    bottom: 6,
+    color: colors.onPhoto,
+    fontSize: 13,
+    fontWeight: '800',
+    textShadowColor: 'rgba(0,0,0,0.6)',
+    textShadowRadius: 3,
+  },
   streakCard: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -347,7 +439,6 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   countText: { color: colors.onCaramel, fontSize: 10, fontWeight: '800' },
-  error: { color: colors.danger, fontSize: 14, textAlign: 'center', marginTop: 16 },
   pressed: { opacity: 0.85 },
   viewerFooter: { gap: 10, alignItems: 'flex-start' },
   viewerMeta: { color: colors.onPhoto, fontSize: 15, fontWeight: '700' },

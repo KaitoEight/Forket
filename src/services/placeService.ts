@@ -1,9 +1,23 @@
 import * as Location from 'expo-location';
+import { Platform } from 'react-native';
 
 import { requireUserId } from '../lib/auth';
 import { cleanText } from '../lib/profanity';
-import { setupError } from '../lib/setupError';
+import { GENERIC_ERROR, setupError } from '../lib/setupError';
 import { supabase } from '../lib/supabase';
+
+// Chữ có dấu tiếng Việt → lời báo do server (raise exception) hoặc app tự viết, đọc được
+const VIETNAMESE = /[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]/i;
+
+/**
+ * Nội dung lỗi đáng cho người dùng xem: lời báo tiếng Việt từ server / app thì giữ,
+ * lỗi kỹ thuật (mất mạng, lỗi PostgREST tiếng Anh…) → undefined để nơi gọi chỉ hiện tiêu đề.
+ */
+export function friendlyError(e: unknown): string | undefined {
+  const msg = (e as { message?: unknown } | null)?.message;
+  if (typeof msg !== 'string' || !msg || msg === GENERIC_ERROR) return undefined;
+  return VIETNAMESE.test(msg) ? msg : undefined;
+}
 
 export type CurrentLocation = {
   latitude: number;
@@ -61,6 +75,32 @@ export async function getQuickPosition() {
   return fresh.coords;
 }
 
+/**
+ * Theo dõi vị trí khi đang mở bản đồ (đi xa ≥ 50m mới báo). Không hỏi quyền: chưa cấp thì bỏ qua.
+ * Trả về hàm huỷ.
+ */
+export function watchUserPosition(onMove: (pos: { latitude: number; longitude: number }) => void) {
+  let active = true;
+  let sub: { remove: () => void } | null = null;
+  Location.getForegroundPermissionsAsync()
+    .then(({ status }) => {
+      if (!active || status !== 'granted') return null;
+      return Location.watchPositionAsync({ accuracy: Location.Accuracy.Balanced, distanceInterval: 50 }, (loc) =>
+        onMove({ latitude: loc.coords.latitude, longitude: loc.coords.longitude })
+      );
+    })
+    .then((s) => {
+      if (!s) return;
+      if (active) sub = s;
+      else s.remove();
+    })
+    .catch((e) => console.warn('Không theo dõi được vị trí:', e));
+  return () => {
+    active = false;
+    sub?.remove();
+  };
+}
+
 /** Vị trí chính xác + địa chỉ — để ghim quán */
 export async function getCurrentLocationAndAddress(): Promise<CurrentLocation> {
   await ensurePermission();
@@ -75,10 +115,17 @@ export async function getCurrentLocationAndAddress(): Promise<CurrentLocation> {
   return { latitude, longitude, accuracy: accuracy ?? 50, address };
 }
 
+/** Địa chỉ của 1 toạ độ (chỉ tra địa chỉ, không đụng GPS / quyền vị trí). Không tra được → null */
+export async function getAddress(lat: number, lng: number): Promise<string | null> {
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+  const address = await reverseGeocode(lat, lng);
+  return address.trim() || null;
+}
+
 async function reverseGeocode(latitude: number, longitude: number) {
-  // 1. Geocoder có sẵn trên máy: nhanh, miễn phí, không bị giới hạn lượt gọi
+  // 1. Geocoder có sẵn trên máy: nhanh, miễn phí, không bị giới hạn lượt gọi (web không có)
   try {
-    const [a] = await Location.reverseGeocodeAsync({ latitude, longitude });
+    const [a] = Platform.OS === 'web' ? [] : await Location.reverseGeocodeAsync({ latitude, longitude });
     if (a) {
       if (a.formattedAddress) return a.formattedAddress;
       const street = [a.streetNumber, a.street].filter(Boolean).join(' ');
@@ -88,15 +135,16 @@ async function reverseGeocode(latitude: number, longitude: number) {
       if (text) return text;
     }
   } catch (e) {
+    // Android chưa có quyền vị trí cũng rơi vào đây
     console.warn('Geocoder trên máy lỗi, dùng OpenStreetMap:', e);
   }
 
   // 2. Dự phòng: Nominatim (OpenStreetMap)
   try {
-    const res = await fetch(
-      `https://nominatim.openstreetmap.org/reverse?format=json&lat=${latitude}&lon=${longitude}&zoom=18&accept-language=vi`,
-      { headers: { 'User-Agent': 'Forket/1.0' } }
+    const res = await nominatimFetch(
+      `https://nominatim.openstreetmap.org/reverse?format=json&lat=${latitude}&lon=${longitude}&zoom=18&accept-language=vi`
     );
+    if (!res.ok) throw new Error(`Nominatim ${res.status}`);
     const data = await res.json();
     return (data.display_name as string) || '';
   } catch (e) {
@@ -333,6 +381,8 @@ export async function fetchVisitedBy(userIds: string[]) {
     .select('place_id, created_by')
     .in('created_by', userIds)
     .not('place_id', 'is', null)
+    // Vượt giới hạn thì giữ các lần check-in mới nhất (không lấy ngẫu nhiên)
+    .order('created_at', { ascending: false })
     .limit(2000);
   if (error) throw error;
   const map = new Map<string, Set<string>>();
@@ -342,6 +392,53 @@ export async function fetchVisitedBy(userIds: string[]) {
     map.set(row.place_id, set);
   }
   return map;
+}
+
+// Quán tôi đã check-in hoặc đánh giá (cho lọc "Chưa đi"). Giữ trong bộ nhớ theo tài khoản.
+let myVisited: { userId: string; at: number; ids: ReadonlySet<string> } | null = null;
+let myVisitedPending: { userId: string; promise: Promise<ReadonlySet<string>> } | null = null;
+const MY_VISITED_LIMIT = 5000;
+
+/** Bản đã tải gần nhất của quán tôi đã đi (null = chưa tải lần nào trong phiên này) */
+export function peekMyVisitedPlaceIds(userId: string | null | undefined): ReadonlySet<string> | null {
+  return userId && myVisited?.userId === userId ? myVisited.ids : null;
+}
+
+/**
+ * Id các quán tôi đã check-in (posts.place_id) hoặc đã đánh giá (reviews.place_id).
+ * Bản trong bộ nhớ còn mới hơn `maxAgeMs` thì dùng luôn; đang tải thì dùng chung lượt tải đó.
+ */
+export async function fetchMyVisitedPlaceIds(maxAgeMs = 60_000): Promise<ReadonlySet<string>> {
+  const me = await requireUserId();
+  if (myVisited?.userId === me && Date.now() - myVisited.at < maxAgeMs) return myVisited.ids;
+  if (myVisitedPending?.userId === me) return myVisitedPending.promise;
+
+  const promise = (async () => {
+    const [posts, reviews] = await Promise.all([
+      supabase
+        .from('posts')
+        .select('place_id')
+        .eq('created_by', me)
+        .not('place_id', 'is', null)
+        .order('created_at', { ascending: false })
+        .limit(MY_VISITED_LIMIT),
+      supabase.from('reviews').select('place_id').eq('user_id', me).limit(MY_VISITED_LIMIT),
+    ]);
+    if (posts.error) throw posts.error;
+    const ids = new Set<string>();
+    for (const row of (posts.data ?? []) as { place_id: string | null }[]) if (row.place_id) ids.add(row.place_id);
+    // Đánh giá lỗi (hiếm) thì vẫn lọc theo các lần check-in
+    if (reviews.error) console.warn('Không tải được quán đã đánh giá:', reviews.error.message);
+    else for (const row of (reviews.data ?? []) as { place_id: string | null }[]) if (row.place_id) ids.add(row.place_id);
+    myVisited = { userId: me, at: Date.now(), ids };
+    return ids as ReadonlySet<string>;
+  })();
+  myVisitedPending = { userId: me, promise };
+  try {
+    return await promise;
+  } finally {
+    if (myVisitedPending?.promise === promise) myVisitedPending = null;
+  }
 }
 
 export function distanceMeters(lat1: number, lng1: number, lat2: number, lng2: number) {
@@ -360,40 +457,37 @@ export function formatDistance(m: number) {
 
 // ---------- Realtime: bản đồ tự cập nhật ----------
 
+/** Một thay đổi có thể làm đổi thông tin quán: biết quán nào (ảnh / đánh giá mới, sửa) hoặc chỉ biết ảnh nào bị xoá */
+export type PlaceChange = { placeId: string } | { deletedPostId: string };
+
 /**
- * Lắng nghe mọi thay đổi có thể làm đổi thông tin 1 quán: ảnh mới / bị xoá, đánh giá, sửa quán.
- * RLS tự chỉ gửi những gì tôi xem được. onChange(placeId) — placeId = null nếu không biết quán nào.
+ * Lắng nghe ảnh mới / bị sửa / bị xoá và đánh giá mới / bị sửa. INSERT, UPDATE đã được RLS lọc (chỉ bạn bè).
+ * - DELETE của posts (bảng có RLS) chỉ mang khoá chính và không qua RLS → chỉ báo id ảnh;
+ *   nơi nhận chỉ xử lý khi đang giữ ảnh đó, id lạ thì bỏ qua (không tải lại).
+ * - DELETE của reviews: bỏ qua ở đây, thẻ quán đang mở (PlaceReviews) tự lo.
+ * - Bảng places không còn phát realtime (server ẩn created_by) → không nghe sửa quán.
  * Trả về hàm huỷ.
  */
-export function subscribeToPlaceChanges(onChange: (placeId: string | null) => void) {
+export function subscribeToPlaceChanges(onChange: (change: PlaceChange) => void) {
   const idOf = (row: unknown, key: string) => ((row as Record<string, unknown>)?.[key] as string | undefined) ?? null;
   const channel = supabase
     .channel(`place-changes-${Math.random().toString(36).slice(2)}`)
     .on('postgres_changes', { event: '*', schema: 'public', table: 'posts' }, (payload) => {
-      // DELETE chỉ có khoá chính → không biết quán nào, để nơi nhận tự tải lại
-      onChange(idOf(payload.new, 'place_id') ?? idOf(payload.old, 'place_id'));
+      if (payload.eventType === 'DELETE') {
+        const deletedPostId = idOf(payload.old, 'id');
+        if (deletedPostId) onChange({ deletedPostId });
+        return;
+      }
+      const placeId = idOf(payload.new, 'place_id');
+      if (placeId) onChange({ placeId });
     })
-    .on('postgres_changes', { event: '*', schema: 'public', table: 'reviews' }, (payload) => {
-      onChange(idOf(payload.new, 'place_id') ?? idOf(payload.old, 'place_id'));
+    .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'reviews' }, (payload) => {
+      const placeId = idOf(payload.new, 'place_id');
+      if (placeId) onChange({ placeId });
     })
-    .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'places' }, (payload) => {
-      onChange(idOf(payload.new, 'id'));
-    })
-    .subscribe();
-  return () => {
-    supabase.removeChannel(channel);
-  };
-}
-
-export type PlaceRow = { id: string; name: string; address: string | null };
-
-/** Lắng nghe quán bị sửa (tên, địa chỉ…) — dùng cho Bảng tin. Trả về hàm huỷ. */
-export function subscribeToPlaceEdits(onEdit: (place: PlaceRow) => void) {
-  const channel = supabase
-    .channel(`place-edits-${Math.random().toString(36).slice(2)}`)
-    .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'places' }, (payload) => {
-      const row = payload.new as Partial<PlaceRow>;
-      if (row.id && typeof row.name === 'string') onEdit({ id: row.id, name: row.name, address: row.address ?? null });
+    .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'reviews' }, (payload) => {
+      const placeId = idOf(payload.new, 'place_id');
+      if (placeId) onChange({ placeId });
     })
     .subscribe();
   return () => {
@@ -415,10 +509,28 @@ export type AddressSuggestion = {
   lng: number;
 };
 
+// Nominatim (OpenStreetMap) cấm gợi ý theo từng chữ gõ và chỉ cho tối đa 1 lượt/giây cho cả app
+// → chỉ gọi khi người dùng bấm tìm, và xếp hàng để 2 lượt cách nhau ≥ 1,1 giây.
+const NOMINATIM_GAP_MS = 1100;
+let nominatimNextAt = 0;
+
+async function nominatimFetch(url: string) {
+  const now = Date.now();
+  const wait = Math.max(0, nominatimNextAt - now);
+  nominatimNextAt = Math.max(now, nominatimNextAt) + NOMINATIM_GAP_MS;
+  if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+  // Trình duyệt tự gửi Referer và không cho đặt User-Agent; trên điện thoại thì tự xưng tên app
+  return fetch(url, Platform.OS === 'web' ? undefined : { headers: { 'User-Agent': 'Forket/1.0' } });
+}
+
+// Kết quả đã tìm (theo từ khoá + vùng) → tìm lại cùng địa chỉ không gọi Nominatim nữa
+const addressCache = new Map<string, AddressSuggestion[]>();
+const ADDRESS_CACHE_MAX = 30;
+
 /**
  * Gợi ý địa chỉ từ OpenStreetMap (Nominatim: miễn phí, không cần API key).
- * Nominatim cho tối đa ~1 lượt/giây → nơi gọi cần chờ người dùng ngừng gõ.
- * Ưu tiên kết quả gần `near`; lỗi mạng → thử geocoder có sẵn trên máy.
+ * Chỉ gọi khi người dùng bấm tìm (không gọi theo từng chữ gõ). Ưu tiên kết quả gần `near`;
+ * lỗi mạng → thử geocoder có sẵn trên máy.
  */
 export async function searchAddress(
   query: string,
@@ -426,6 +538,10 @@ export async function searchAddress(
 ): Promise<AddressSuggestion[]> {
   const q = query.trim();
   if (q.length < 3) return [];
+
+  const cacheKey = `${q.toLowerCase()}|${near ? `${near.latitude.toFixed(1)},${near.longitude.toFixed(1)}` : ''}`;
+  const cached = addressCache.get(cacheKey);
+  if (cached) return cached;
 
   try {
     const params = new URLSearchParams({
@@ -439,9 +555,7 @@ export async function searchAddress(
       const d = 0.4; // ~45km quanh vị trí hiện tại (chỉ ưu tiên, không loại kết quả ở xa)
       params.set('viewbox', `${near.longitude - d},${near.latitude + d},${near.longitude + d},${near.latitude - d}`);
     }
-    const res = await fetch(`https://nominatim.openstreetmap.org/search?${params}`, {
-      headers: { 'User-Agent': 'Forket/1.0' },
-    });
+    const res = await nominatimFetch(`https://nominatim.openstreetmap.org/search?${params}`);
     if (!res.ok) throw new Error(`Nominatim ${res.status}`);
     const rows = (await res.json()) as {
       place_id: number;
@@ -464,6 +578,8 @@ export async function searchAddress(
         lng: parseFloat(r.lon),
       };
     });
+    if (addressCache.size >= ADDRESS_CACHE_MAX) addressCache.delete(addressCache.keys().next().value!);
+    addressCache.set(cacheKey, list);
     if (list.length > 0) return list;
   } catch (e) {
     console.warn('Nominatim lỗi, thử geocoder trên máy:', e);

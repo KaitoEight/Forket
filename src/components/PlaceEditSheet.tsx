@@ -1,19 +1,14 @@
 import { useState } from 'react';
-import {
-  ActivityIndicator,
-  KeyboardAvoidingView,
-  Modal,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  View,
-} from 'react-native';
+import { Alert, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Text, TextInput } from '@/components/AppText';
 import { TagPicker } from '@/components/TagPicker';
-import { colors, radius } from '@/constants/theme';
+import { Button } from '@/components/ui/Button';
+import { Chip } from '@/components/ui/Chip';
+import { colors } from '@/constants/theme';
 import {
+  friendlyError,
   PRICE_LEVELS,
   setPlaceInfo,
   updatePlace,
@@ -41,35 +36,63 @@ export function PlaceEditSheet({ place, info, isOwner, onClose, onSaved }: Props
   const [level, setLevel] = useState<number | null>(info?.price_level ?? null);
   const [saving, setSaving] = useState(false);
 
+  const oldInfo: PlaceInfo = { open_hours: info?.open_hours ?? null, price_level: info?.price_level ?? null };
+  const sameTags = tags.length === (place.tags ?? []).length && tags.every((t) => place.tags.includes(t));
+  const dirty =
+    (isOwner && (name.trim() !== place.name || (address.trim() || null) !== (place.address ?? null))) ||
+    !sameTags ||
+    (hours.trim() || null) !== oldInfo.open_hours ||
+    level !== oldInfo.price_level;
+
+  // Đã sửa mà bấm ra ngoài / nút Huỷ / nút back → hỏi lại cho khỏi mất.
+  // Bảng này là Modal: iOS không mở được bảng chọn của appAlert chồng lên → dùng hộp thoại gốc.
+  const requestClose = () => {
+    if (saving) return;
+    if (!dirty) return onClose();
+    const ask = Platform.OS === 'ios' ? Alert.alert : appAlert;
+    ask('Bỏ thay đổi?', undefined, [
+      { text: 'Sửa tiếp', style: 'cancel' },
+      { text: 'Bỏ', style: 'destructive', onPress: onClose },
+    ]);
+  };
+
   const save = async () => {
     if (isOwner && !name.trim()) {
       appAlert('Thiếu tên quán');
       return;
     }
     setSaving(true);
+    const patch = isOwner
+      ? { name: name.trim(), address: address.trim() || null, tags }
+      : { name: place.name, address: place.address, tags };
     try {
-      const patch = isOwner
-        ? { name: name.trim(), address: address.trim() || null, tags }
-        : { name: place.name, address: place.address, tags };
       await updatePlace(place.id, patch);
-      const nextInfo: PlaceInfo = { open_hours: hours.trim() || null, price_level: level };
+    } catch (e) {
+      appAlert('Không lưu được', friendlyError(e));
+      setSaving(false);
+      return;
+    }
+    // Tên / loại quán đã lưu → cập nhật thẻ quán ngay, dù bước sau có lỗi
+    onSaved(patch, oldInfo);
+    const nextInfo: PlaceInfo = { open_hours: hours.trim() || null, price_level: level };
+    try {
       // Chỉ gọi khi có thay đổi (server cũ chưa có hàm này vẫn lưu được loại quán)
-      if (nextInfo.open_hours !== (info?.open_hours ?? null) || nextInfo.price_level !== (info?.price_level ?? null)) {
+      if (nextInfo.open_hours !== oldInfo.open_hours || nextInfo.price_level !== oldInfo.price_level) {
         await setPlaceInfo(place.id, nextInfo);
+        onSaved(patch, nextInfo);
       }
-      onSaved(patch, nextInfo);
       onClose();
-    } catch (e: any) {
-      appAlert('Không lưu được', e?.message ?? String(e));
+    } catch (e) {
+      appAlert('Chưa lưu được giờ mở cửa, mức giá', friendlyError(e));
     } finally {
       setSaving(false);
     }
   };
 
   return (
-    <Modal visible transparent animationType="slide" onRequestClose={onClose}>
+    <Modal visible transparent animationType="slide" onRequestClose={requestClose}>
       <KeyboardAvoidingView style={styles.backdrop} behavior="padding">
-        <Pressable style={styles.flex} onPress={onClose} />
+        <Pressable style={styles.flex} onPress={requestClose} accessibilityLabel="Đóng" />
         <View style={[styles.sheet, { paddingBottom: insets.bottom + 16 }]}>
           <View style={styles.handle} />
           <Text style={styles.title}>Sửa thông tin quán</Text>
@@ -111,26 +134,13 @@ export function PlaceEditSheet({ place, info, isOwner, onClose, onSaved }: Props
             <View style={styles.levels}>
               {PRICE_LEVELS.map((p) => {
                 const on = level === p.level;
-                return (
-                  <Pressable
-                    key={p.level}
-                    style={[styles.level, on && styles.levelOn]}
-                    onPress={() => setLevel(on ? null : p.level)}
-                    accessibilityState={{ selected: on }}
-                  >
-                    <Text style={[styles.levelText, on && styles.levelTextOn]}>{p.label}</Text>
-                  </Pressable>
-                );
+                return <Chip key={p.level} label={p.label} selected={on} onPress={() => setLevel(on ? null : p.level)} />;
               })}
             </View>
           </ScrollView>
           <View style={styles.actions}>
-            <Pressable style={styles.ghost} onPress={onClose}>
-              <Text style={styles.ghostText}>Huỷ</Text>
-            </Pressable>
-            <Pressable style={[styles.save, saving && styles.dim]} onPress={save} disabled={saving}>
-              {saving ? <ActivityIndicator color={colors.onAccent} /> : <Text style={styles.saveText}>Lưu</Text>}
-            </Pressable>
+            <Button variant="ghost" label="Huỷ" onPress={requestClose} disabled={saving} />
+            <Button label="Lưu" onPress={save} loading={saving} style={styles.save} />
           </View>
         </View>
       </KeyboardAvoidingView>
@@ -165,27 +175,6 @@ const styles = StyleSheet.create({
     fontSize: 15,
   },
   levels: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  level: {
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.border,
-    paddingHorizontal: 14,
-    paddingVertical: 9,
-    borderRadius: radius.pill,
-  },
-  levelOn: { backgroundColor: colors.accent, borderColor: colors.accent },
-  levelText: { color: colors.text, fontWeight: '700', fontSize: 14 },
-  levelTextOn: { color: colors.onAccent },
   actions: { flexDirection: 'row', justifyContent: 'flex-end', gap: 10 },
-  ghost: { paddingHorizontal: 18, height: 46, justifyContent: 'center' },
-  ghostText: { color: colors.textMuted, fontWeight: '700', fontSize: 15 },
-  save: {
-    backgroundColor: colors.accent,
-    paddingHorizontal: 28,
-    height: 46,
-    borderRadius: radius.pill,
-    justifyContent: 'center',
-  },
-  saveText: { color: colors.onAccent, fontWeight: '800', fontSize: 15 },
-  dim: { opacity: 0.6 },
+  save: { minWidth: 96 },
 });

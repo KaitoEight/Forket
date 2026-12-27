@@ -5,6 +5,9 @@ import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, Vibration,
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Text } from '@/components/AppText';
+import { Button } from '@/components/ui/Button';
+import { Chip } from '@/components/ui/Chip';
+import { SegmentedControl } from '@/components/ui/SegmentedControl';
 import { tagLabel } from '@/constants/placeTags';
 import { colors, radius } from '@/constants/theme';
 import { fetchConversations } from '@/services/chatService';
@@ -14,6 +17,7 @@ import {
   fetchPlacesByIds,
   fetchPlacesInView,
   formatDistance,
+  friendlyError,
   getQuickPosition,
   LocationPermissionError,
   type MapPlace,
@@ -24,8 +28,14 @@ type Pos = { latitude: number; longitude: number };
 type Candidate = { place: MapPlace; badges: string[] };
 type Group = { id: string; title: string };
 
-const RADIUS_OPTIONS = [1, 3, 5];
+const RADIUS_OPTIONS = [
+  { key: '1', label: '1 km' },
+  { key: '3', label: '3 km' },
+  { key: '5', label: '5 km' },
+] as const;
 const ROLL_MS = 1500;
+// Tên nhóm dài → cắt bớt cho chip không tràn khung
+const GROUP_LABEL_MAX = 24;
 
 type Sources = {
   pos: Pos | null;
@@ -130,13 +140,30 @@ export function WhatToEatSheet({ userPos, onClose, onOpenPlace, onDirections, on
   const timers = useRef<{ iv?: ReturnType<typeof setInterval>; to?: ReturnType<typeof setTimeout> }>({});
   const lastId = useRef<string | null>(null);
   const autoRoll = useRef(true); // lắc máy xong là ra quán luôn, không cần bấm thêm
+  // Bản mới nhất của quán đang hiện + đang quay hay không (đọc trong lúc tải xong danh sách mới)
+  const shownRef = useRef<Candidate | null>(null);
+  const rollingRef = useRef(false);
+  useEffect(() => {
+    shownRef.current = shown;
+    rollingRef.current = rolling;
+  }, [shown, rolling]);
+
+  const stopRoll = useCallback(() => {
+    clearInterval(timers.current.iv);
+    clearTimeout(timers.current.to);
+    rollingRef.current = false;
+    setRolling(false);
+  }, []);
 
   const startRoll = useCallback((list: Candidate[]) => {
     if (list.length === 0) return;
     clearInterval(timers.current.iv);
     clearTimeout(timers.current.to);
+    rollingRef.current = true;
     setRolling(true);
-    timers.current.iv = setInterval(() => setShown(list[Math.floor(Math.random() * list.length)]), 90);
+    const pick = () => setShown(list[Math.floor(Math.random() * list.length)]);
+    pick(); // hiện ngay 1 quán, không để trống khung trong lúc chờ nhịp quay đầu tiên
+    timers.current.iv = setInterval(pick, 90);
     timers.current.to = setTimeout(() => {
       clearInterval(timers.current.iv);
       // Quay lại thì không trúng đúng quán vừa ra (nếu còn lựa chọn khác)
@@ -144,6 +171,7 @@ export function WhatToEatSheet({ userPos, onClose, onOpenPlace, onDirections, on
       const final = choices[Math.floor(Math.random() * choices.length)];
       lastId.current = final.place.id;
       setShown(final);
+      rollingRef.current = false;
       setRolling(false);
       try {
         Vibration.vibrate(40);
@@ -189,9 +217,24 @@ export function WhatToEatSheet({ userPos, onClose, onOpenPlace, onDirections, on
         if (autoRoll.current && list.length > 0) {
           autoRoll.current = false;
           startRoll(list);
+          return;
+        }
+        // Đổi nguồn mà quán đang hiện không còn trong danh sách (hoặc đang quay dở với danh sách cũ) → quay lại
+        const cur = shownRef.current;
+        const stale = rollingRef.current || (cur && !list.some((c) => c.place.id === cur.place.id));
+        if (!stale) return;
+        if (list.length > 0) startRoll(list);
+        else {
+          stopRoll();
+          setShown(null);
         }
       })
-      .catch((e) => active && setLoaded({ key, pool: [], error: e?.message ?? String(e) }));
+      .catch((e) => {
+        if (!active) return;
+        setLoaded({ key, pool: [], error: friendlyError(e) ?? 'Không tải được quán' });
+        stopRoll();
+        setShown(null);
+      });
     return () => {
       active = false;
     };
@@ -228,12 +271,12 @@ export function WhatToEatSheet({ userPos, onClose, onOpenPlace, onDirections, on
   return (
     <Modal visible transparent animationType="slide" onRequestClose={onClose}>
       <View style={styles.backdrop}>
-        <Pressable style={styles.flex} onPress={onClose} />
+        <Pressable style={styles.flex} onPress={onClose} accessibilityLabel="Đóng" />
         <View style={[styles.sheet, { paddingBottom: insets.bottom + 16 }]}>
           <View style={styles.handle} />
           <View style={styles.head}>
             <Text style={styles.title}>🎲 Hôm nay ăn gì?</Text>
-            <Pressable onPress={onClose} accessibilityLabel="Đóng" hitSlop={10}>
+            <Pressable onPress={onClose} accessibilityRole="button" accessibilityLabel="Đóng" hitSlop={10}>
               <Ionicons name="close" size={24} color={colors.textMuted} />
             </Pressable>
           </View>
@@ -242,46 +285,40 @@ export function WhatToEatSheet({ userPos, onClose, onOpenPlace, onDirections, on
             {/* Nguồn */}
             <Text style={styles.label}>Chọn trong…</Text>
             <View style={styles.chips}>
-              <Source icon="navigate" label="Gần tôi" active={near} onPress={() => setNear((v) => !v)} />
-              <Source
-                icon="heart"
-                label={`Yêu thích của tôi${mustTry.size > 0 ? ` (${mustTry.size})` : ''}`}
-                active={mine}
-                onPress={() => setMine((v) => !v)}
-              />
+              <Chip icon="navigate" label="Gần tôi" selected={near} onPress={() => setNear((v) => !v)} />
+              <Chip icon="heart" label="Yêu thích" selected={mine} onPress={() => setMine((v) => !v)} />
               {groupList.map((g) => (
-                <Source key={g.id} icon="people" label={g.title} active={groupIds.has(g.id)} onPress={() => toggleGroup(g.id)} />
+                <Chip
+                  key={g.id}
+                  icon="people"
+                  label={g.title.length > GROUP_LABEL_MAX ? `${g.title.slice(0, GROUP_LABEL_MAX - 1)}…` : g.title}
+                  accessibilityLabel={g.title}
+                  selected={groupIds.has(g.id)}
+                  onPress={() => toggleGroup(g.id)}
+                />
               ))}
             </View>
             {near && (
-              <View style={styles.radiusRow}>
-                <Text style={styles.sub}>Bán kính:</Text>
-                {RADIUS_OPTIONS.map((r) => (
-                  <Pressable key={r} style={[styles.radius, radiusKm === r && styles.radiusOn]} onPress={() => setRadiusKm(r)}>
-                    <Text style={[styles.radiusText, radiusKm === r && styles.radiusTextOn]}>{r}km</Text>
-                  </Pressable>
-                ))}
-              </View>
+              <SegmentedControl
+                options={RADIUS_OPTIONS}
+                value={String(radiusKm) as (typeof RADIUS_OPTIONS)[number]['key']}
+                onChange={(k) => setRadiusKm(Number(k))}
+              />
             )}
             {near && !pos && (
-              <Pressable style={styles.locate} onPress={locate} disabled={locating}>
-                {locating ? <ActivityIndicator color={colors.accent} /> : <Ionicons name="locate" size={16} color={colors.accent} />}
-                <Text style={styles.locateText}>Bật vị trí</Text>
-              </Pressable>
+              <Button variant="ghost" size="sm" icon="locate" label="Bật vị trí" onPress={locate} loading={locating} />
             )}
 
             {/* Kết quả */}
             <View style={styles.resultBox}>
               {noSource ? (
-                <Text style={styles.empty}>Chọn ít nhất 1 nguồn</Text>
+                <Text style={styles.empty}>Chưa chọn nguồn</Text>
               ) : error ? (
                 <Text style={styles.errorText}>{error}</Text>
               ) : loading && !shown ? (
                 <ActivityIndicator color={colors.accent} />
               ) : !shown ? (
-                <Text style={styles.empty}>
-                  Chưa có quán nào trong nguồn đã chọn.{'\n'}Thả tim ❤️ vài quán hoặc tăng bán kính nhé.
-                </Text>
+                <Text style={styles.empty}>Chưa có quán</Text>
               ) : (
                 <>
                   <View style={[styles.cover, rolling && styles.coverRolling]}>
@@ -324,60 +361,30 @@ export function WhatToEatSheet({ userPos, onClose, onOpenPlace, onDirections, on
                 </>
               )}
             </View>
-            {!loading && pool.length > 0 && <Text style={styles.count}>Đang chọn trong {pool.length} quán</Text>}
           </ScrollView>
 
           {/* Hành động */}
           <View style={styles.actions}>
             {result ? (
               <>
-                <Pressable style={[styles.btn, styles.btnPrimary]} onPress={() => onInvite(result.place)}>
-                  <Ionicons name="paper-plane" size={17} color={colors.onAccent} />
-                  <Text style={styles.btnPrimaryText}>Rủ bạn đi</Text>
-                </Pressable>
-                <Pressable style={[styles.btn, styles.btnGhost]} onPress={() => onDirections(result.place)}>
-                  <Ionicons name="navigate" size={17} color={colors.accent} />
-                  <Text style={styles.btnGhostText}>Chỉ đường</Text>
-                </Pressable>
-                <Pressable style={[styles.btn, styles.btnGhost]} onPress={() => onOpenPlace(result.place)}>
-                  <Ionicons name="map" size={17} color={colors.accent} />
-                  <Text style={styles.btnGhostText}>Bản đồ</Text>
-                </Pressable>
+                <Button icon="paper-plane" label="Rủ bạn đi" onPress={() => onInvite(result.place)} style={styles.grow} />
+                <Button variant="secondary" icon="navigate" label="Chỉ đường" onPress={() => onDirections(result.place)} />
+                <Button variant="secondary" icon="map" label="Bản đồ" onPress={() => onOpenPlace(result.place)} />
               </>
             ) : null}
-            <Pressable
-              style={[styles.btn, styles.btnRoll, (rolling || pool.length === 0) && styles.dim]}
+            <Button
+              variant={result ? 'soft' : 'primary'}
+              icon="shuffle"
+              label={rolling ? 'Đang quay…' : shown ? 'Quay lần nữa' : 'Quay'}
               onPress={() => startRoll(poolRef.current)}
               disabled={rolling || pool.length === 0}
-            >
-              <Ionicons name="shuffle" size={18} color={colors.onAccent} />
-              <Text style={styles.btnPrimaryText}>{rolling ? 'Đang quay…' : shown ? 'Quay lần nữa' : 'Quay'}</Text>
-            </Pressable>
+              full
+              style={styles.rollBtn}
+            />
           </View>
         </View>
       </View>
     </Modal>
-  );
-}
-
-function Source({
-  icon,
-  label,
-  active,
-  onPress,
-}: {
-  icon: React.ComponentProps<typeof Ionicons>['name'];
-  label: string;
-  active: boolean;
-  onPress: () => void;
-}) {
-  return (
-    <Pressable style={[styles.source, active && styles.sourceOn]} onPress={onPress} accessibilityState={{ selected: active }}>
-      <Ionicons name={icon} size={14} color={active ? colors.onAccent : colors.caramel} />
-      <Text style={[styles.sourceText, active && styles.sourceTextOn]} numberOfLines={1}>
-        {label}
-      </Text>
-    </Pressable>
   );
 }
 
@@ -401,37 +408,7 @@ const styles = StyleSheet.create({
   title: { color: colors.text, fontSize: 20, fontWeight: '900' },
   body: { gap: 10, paddingVertical: 8 },
   label: { color: colors.text, fontWeight: '700', fontSize: 14 },
-  sub: { color: colors.textMuted, fontSize: 13, fontWeight: '600' },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  source: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    maxWidth: '100%',
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.border,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: radius.pill,
-  },
-  sourceOn: { backgroundColor: colors.accent, borderColor: colors.accent },
-  sourceText: { color: colors.text, fontWeight: '700', fontSize: 14, flexShrink: 1 },
-  sourceTextOn: { color: colors.onAccent },
-  radiusRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  radius: {
-    paddingHorizontal: 12,
-    paddingVertical: 5,
-    borderRadius: radius.pill,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.surface,
-  },
-  radiusOn: { backgroundColor: colors.accentSoft, borderColor: colors.accent },
-  radiusText: { color: colors.textMuted, fontWeight: '700', fontSize: 13 },
-  radiusTextOn: { color: colors.accent },
-  locate: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 4 },
-  locateText: { color: colors.accent, fontWeight: '700', fontSize: 14 },
   resultBox: {
     minHeight: 190,
     alignItems: 'center',
@@ -463,21 +440,7 @@ const styles = StyleSheet.create({
   badgeText: { color: colors.accent, fontSize: 12, fontWeight: '700' },
   empty: { color: colors.textMuted, fontSize: 14, textAlign: 'center', lineHeight: 21 },
   errorText: { color: colors.danger, fontSize: 14, textAlign: 'center' },
-  count: { color: colors.textMuted, fontSize: 12, textAlign: 'center' },
   actions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  btn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    height: 46,
-    paddingHorizontal: 16,
-    borderRadius: radius.pill,
-  },
-  btnPrimary: { backgroundColor: colors.accent, flexGrow: 1 },
-  btnPrimaryText: { color: colors.onAccent, fontWeight: '800', fontSize: 15 },
-  btnGhost: { backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border },
-  btnGhostText: { color: colors.accent, fontWeight: '800', fontSize: 14 },
-  btnRoll: { backgroundColor: colors.brown, flexGrow: 1, flexBasis: '100%' },
-  dim: { opacity: 0.55 },
+  grow: { flexGrow: 1 },
+  rollBtn: { flexBasis: '100%' },
 });

@@ -44,6 +44,42 @@ export async function fetchMonthPosts(year: number, month: number): Promise<Diar
   return ((data ?? []) as unknown as DiaryPost[]).map((p) => ({ ...p, dish: p.dish ?? null, price: p.price ?? null }));
 }
 
+/** Số năm nhìn lại cho "Ngày này năm trước" */
+const ON_THIS_DAY_YEARS = 5;
+
+/**
+ * "Ngày này năm trước": ảnh check-in của tôi đúng ngày/tháng này ở các năm trước (theo giờ máy), năm gần nhất trước.
+ * 1 lần gọi: lọc theo từng khoảng 1 ngày của mỗi năm.
+ */
+export async function fetchOnThisDay(now = new Date()): Promise<DiaryPost[]> {
+  const me = await requireUserId();
+  const ranges: string[] = [];
+  for (let i = 1; i <= ON_THIS_DAY_YEARS; i++) {
+    const start = new Date(now.getFullYear() - i, now.getMonth(), now.getDate());
+    // 29/2 ở năm không nhuận → bỏ qua
+    if (start.getMonth() !== now.getMonth()) continue;
+    const end = new Date(start.getFullYear(), start.getMonth(), start.getDate() + 1);
+    ranges.push(`and(created_at.gte."${start.toISOString()}",created_at.lt."${end.toISOString()}")`);
+  }
+  if (ranges.length === 0) return [];
+  const query = (fields: string) =>
+    supabase
+      .from('posts')
+      .select(fields)
+      .eq('created_by', me)
+      .or(ranges.join(','))
+      .order('created_at', { ascending: false })
+      .limit(30);
+  let { data, error } = await query(
+    'id, image_url, thumb_url, caption, created_at, dish, price, place:places(id, name)'
+  );
+  if (error?.code === '42703') {
+    ({ data, error } = await query('id, image_url, thumb_url, caption, created_at, place:places(id, name)'));
+  }
+  if (error) throw error;
+  return ((data ?? []) as unknown as DiaryPost[]).map((p) => ({ ...p, dish: p.dish ?? null, price: p.price ?? null }));
+}
+
 /** Những ngày có check-in trong khoảng 400 ngày gần đây (để tính chuỗi ngày) */
 export async function fetchCheckInDays(): Promise<Set<string>> {
   const me = await requireUserId();

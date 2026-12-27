@@ -1,16 +1,27 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { router } from 'expo-router';
 import { useState, type ComponentProps, type ReactNode } from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { Pressable, StyleSheet, View, type StyleProp, type TextStyle } from 'react-native';
 
 import { Text } from '@/components/AppText';
 import { Avatar } from '@/components/Avatar';
+import { Chip } from '@/components/ui/Chip';
 import { colors, radius, shadowSm } from '@/constants/theme';
+import { appAlert } from '@/lib/appAlert';
 import { formatMoney } from '@/lib/money';
 import { toggleMustTry, useMustTryIds } from '@/services/mustTryService';
-import { timeAgo } from '@/services/postService';
+import { timeAgo, useMinuteNow } from '@/services/postService';
 
 type IconName = ComponentProps<typeof Ionicons>['name'];
+
+/**
+ * Chữ "vừa xong", "5 phút", "2 giờ"… tự làm mới mỗi phút. Chỉ chữ này vẽ lại, không cả màn hình chứa nó.
+ * Đặt trong <Text> khác thì kế thừa kiểu chữ của chữ cha.
+ */
+export function TimeAgo({ iso, style }: { iso: string; style?: StyleProp<TextStyle> }) {
+  const now = useMinuteNow();
+  return <Text style={style}>{timeAgo(iso, now)}</Text>;
+}
 
 export type PostInfoData = {
   created_at: string;
@@ -23,7 +34,7 @@ export type PostInfoData = {
 /**
  * Phần thông tin dưới 1 ảnh check-in (Bảng tin và trình xem ảnh trong hồ sơ):
  * người đăng · quán · thời gian · món + giá, và nút lưu quán vào Yêu thích (bên phải).
- * Cả 3 chip cùng kích thước, kiểu chữ; chỉ khác nhau ở khả năng bấm:
+ * Cả 3 chip (ui/Chip cỡ nhỏ) cùng kích thước, kiểu chữ; chỉ khác nhau ở khả năng bấm:
  * bấm được → nền xanh nhạt, chữ xanh, có mũi tên ›; chỉ là chữ → nền trung tính, viền mảnh, chữ xám.
  */
 export function PostInfo({
@@ -41,13 +52,21 @@ export function PostInfo({
 }) {
   const author = post.author;
   const authorTappable = !!author && !isMine;
+  // Thời gian đăng ("vừa xong", "5 phút"…), tự làm mới mỗi phút
+  const now = useMinuteNow();
+  const ago = timeAgo(post.created_at, now);
   return (
     <View style={styles.wrap}>
       <View style={styles.row}>
         <View style={styles.chips}>
-          <Chip
+          <InfoChip
             label={isMine ? 'Bạn' : (author?.display_name ?? 'Ai đó')}
-            avatar={author && !isMine ? author : null}
+            leading={
+              author && !isMine ? (
+                <Avatar name={author.display_name} seed={author.username} uri={author.avatar_url} size={18} />
+              ) : undefined
+            }
+            accessibilityLabel={authorTappable ? `Hồ sơ ${author!.display_name}` : undefined}
             onPress={
               authorTappable
                 ? () => {
@@ -58,7 +77,7 @@ export function PostInfo({
             }
           />
           {post.place ? (
-            <Chip
+            <InfoChip
               icon="location"
               label={post.place.name}
               accessibilityLabel={`Xem ${post.place.name} trên bản đồ`}
@@ -70,7 +89,7 @@ export function PostInfo({
               }}
             />
           ) : null}
-          <Chip icon="time-outline" label={timeAgo(post.created_at)} />
+          <InfoChip icon="time-outline" label={ago} />
         </View>
         <View style={styles.actions}>
           {post.place && <SaveHeart placeId={post.place.id} />}
@@ -90,49 +109,39 @@ export function PostInfo({
   );
 }
 
-function Chip({
+/** Chip thông tin: bấm được → nền xanh nhạt, chữ xanh, mũi tên ›; chỉ là chữ → nền sáng viền mảnh, chữ xám */
+function InfoChip({
   label,
   icon,
-  avatar,
+  leading,
   onPress,
   accessibilityLabel,
 }: {
   label: string;
   icon?: IconName;
-  avatar?: { display_name: string; username: string; avatar_url?: string | null } | null;
+  leading?: ReactNode;
   onPress?: () => void;
   accessibilityLabel?: string;
 }) {
   const tappable = !!onPress;
-  const tint = tappable ? colors.accentText : colors.textMuted;
-  const content = (
-    <>
-      {avatar ? (
-        <Avatar name={avatar.display_name} seed={avatar.username} uri={avatar.avatar_url} size={18} />
-      ) : icon ? (
-        <Ionicons name={icon} size={13} color={tint} />
-      ) : null}
-      <Text style={[styles.chipText, { color: tint }]} numberOfLines={1}>
-        {label}
-      </Text>
-      {tappable && <Ionicons name="chevron-forward" size={12} color={tint} />}
-    </>
-  );
-  if (!tappable) return <View style={[styles.chip, styles.chipStatic]}>{content}</View>;
   return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={accessibilityLabel ?? label}
-      hitSlop={4}
+    <Chip
+      small
+      shrink
+      label={label}
+      icon={icon}
+      leading={leading}
+      tone={tappable ? 'soft' : 'muted'}
+      chevron={tappable}
       onPress={onPress}
-      style={({ pressed }) => [styles.chip, styles.chipTap, pressed && styles.pressed]}
-    >
-      {content}
-    </Pressable>
+      // Chip cao 30 + 7 trên/dưới = vùng chạm 44 (ngang chỉ nới 3 để không đè chip bên cạnh)
+      hitSlop={CHIP_HIT_SLOP}
+      accessibilityLabel={accessibilityLabel}
+    />
   );
 }
 
-/** Nút icon hơi bầu dục, nhỏ gọn — dùng chung cho nút tim và nút "…" cạnh nhau */
+/** Nút icon hơi bầu dục, nhỏ gọn — dùng chung cho nút tim, nút bình luận và nút "…" cạnh nhau */
 export function PostActionButton({
   icon,
   color,
@@ -140,6 +149,7 @@ export function PostActionButton({
   label,
   onPress,
   disabled,
+  count,
 }: {
   icon: IconName;
   color: string;
@@ -147,18 +157,22 @@ export function PostActionButton({
   label: string;
   onPress: () => void;
   disabled?: boolean;
+  /** Số nhỏ cạnh icon (VD: số bình luận); 0 / không có = ẩn */
+  count?: number;
 }) {
+  const shown = !!count && count > 0;
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={label}
-      accessibilityState={{ selected: active }}
+      accessibilityLabel={shown ? `${label} (${count})` : label}
+      accessibilityState={{ selected: active, disabled: !!disabled }}
       hitSlop={6}
       disabled={disabled}
       onPress={onPress}
-      style={({ pressed }) => [styles.action, active && styles.actionOn, pressed && styles.pressed]}
+      style={({ pressed }) => [styles.action, shown && styles.actionWide, active && styles.actionOn, pressed && styles.pressed]}
     >
       <Ionicons name={icon} size={19} color={color} />
+      {shown && <Text style={[styles.actionCount, { color }]}>{count > 99 ? '99+' : count}</Text>}
     </Pressable>
   );
 }
@@ -178,7 +192,10 @@ function SaveHeart({ placeId }: { placeId: string }) {
         setBusy(true);
         try {
           await toggleMustTry(placeId);
-        } catch {}
+        } catch (e: any) {
+          console.warn('Không lưu được quán:', e?.message ?? e);
+          appAlert(on ? 'Không bỏ lưu được' : 'Không lưu được');
+        }
         setBusy(false);
       }}
     />
@@ -186,43 +203,29 @@ function SaveHeart({ placeId }: { placeId: string }) {
 }
 
 const CHIP_HEIGHT = 30;
+const CHIP_HIT_SLOP = { top: 7, bottom: 7, left: 3, right: 3 };
 
 const styles = StyleSheet.create({
   wrap: { alignSelf: 'stretch', paddingHorizontal: 24, gap: 8 },
   row: { flexDirection: 'row', alignItems: 'flex-start', gap: 10 },
   chips: { flex: 1, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6 },
   actions: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  chip: {
-    height: CHIP_HEIGHT,
-    maxWidth: '100%',
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    paddingHorizontal: 10,
-    borderRadius: CHIP_HEIGHT / 2,
-  },
-  chipTap: { backgroundColor: colors.accentSoft },
-  chipStatic: { backgroundColor: colors.surface, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border },
-  chipText: {
-    flexShrink: 1,
-    fontSize: 13,
-    lineHeight: 16,
-    fontWeight: '600',
-    includeFontPadding: false,
-    textAlignVertical: 'center',
-  },
   pressed: { opacity: 0.7 },
   action: {
-    width: 42,
+    minWidth: 42,
     height: 34,
     borderRadius: 17,
     backgroundColor: colors.surface,
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: colors.border,
+    flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
+    gap: 4,
     ...shadowSm,
   },
+  actionWide: { paddingHorizontal: 10 },
+  actionCount: { fontSize: 13, fontWeight: '700', includeFontPadding: false },
   actionOn: { backgroundColor: colors.dangerSoft, borderColor: colors.dangerSoft },
   dishChip: {
     alignSelf: 'flex-start',

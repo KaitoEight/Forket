@@ -1,41 +1,108 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
+import * as Clipboard from 'expo-clipboard';
+import { useLocalSearchParams } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, Share, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Platform, ScrollView, Share, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Text } from '@/components/AppText';
 import { ScreenHeader } from '@/components/SettingsUI';
+import { Button } from '@/components/ui/Button';
+import { Chip } from '@/components/ui/Chip';
+import { EmptyState } from '@/components/ui/EmptyState';
 import { tagLabel } from '@/constants/placeTags';
-import { colors, radius, statusBarStyle } from '@/constants/theme';
+import { colors, statusBarStyle } from '@/constants/theme';
 import { appAlert } from '@/lib/appAlert';
 import { formatMoney } from '@/lib/money';
-import { buildWrapped, fetchYearPosts, type Wrapped } from '@/services/wrappedService';
+import { buildWrapped, fetchFirstPostYear, fetchYearPosts, type Wrapped } from '@/services/wrappedService';
+
+/** Năm mặc định: ?year=… nếu hợp lệ; tháng 1–2 thì xem lại năm vừa qua (lúc mọi người hay chia sẻ tổng kết) */
+function initialYear(param: string | undefined) {
+  const now = new Date();
+  const y = Number(param);
+  if (Number.isInteger(y) && y >= 2000 && y <= now.getFullYear()) return y;
+  return now.getMonth() < 2 ? now.getFullYear() - 1 : now.getFullYear();
+}
 
 /** "Forket Wrapped": tổng kết năm ăn uống của tôi */
 export default function WrappedScreen() {
   const insets = useSafeAreaInsets();
-  const year = new Date().getFullYear();
+  const params = useLocalSearchParams<{ year?: string }>();
+  const thisYear = new Date().getFullYear();
+  const [year, setYear] = useState(() => initialYear(params.year));
+  const [firstYear, setFirstYear] = useState<number | null>(null);
   const [data, setData] = useState<Wrapped | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [reload, setReload] = useState(0);
+
+  // Các năm có check-in → chọn năm để xem lại
+  useEffect(() => {
+    let active = true;
+    const explicit = !!params.year;
+    fetchFirstPostYear()
+      .then((y) => {
+        if (!active) return;
+        setFirstYear(y);
+        // Mặc định là năm ngoái nhưng tài khoản mới bắt đầu từ năm nay → xem năm nay
+        if (y && !explicit) setYear((cur) => (cur < y ? y : cur));
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [params.year]);
 
   useEffect(() => {
     let active = true;
     fetchYearPosts(year)
-      .then((posts) => active && setData(buildWrapped(year, posts)))
-      .catch((e) => active && setError(e?.message ?? String(e)));
+      .then((posts) => {
+        if (!active) return;
+        setData(buildWrapped(year, posts));
+        setFailed(false);
+      })
+      .catch((e) => {
+        if (!active) return;
+        console.warn('Không tải được tổng kết:', e?.message ?? e);
+        setFailed(true);
+      });
     return () => {
       active = false;
     };
-  }, [year]);
+  }, [year, reload]);
 
-  const summary = useMemo(() => (data ? summaryText(data) : ''), [data]);
+  const years = useMemo(() => {
+    const list: number[] = [];
+    for (let y = thisYear; y >= Math.min(firstYear ?? thisYear, year); y--) list.push(y);
+    return list;
+  }, [thisYear, firstYear, year]);
+
+  // Dữ liệu của năm đang chọn (đổi năm → chờ tải lại)
+  const shown = data?.year === year ? data : null;
+  const summary = useMemo(() => (shown ? summaryText(shown) : ''), [shown]);
+
+  const chooseYear = (y: number) => {
+    setFailed(false);
+    setYear(y);
+  };
+
+  const retry = () => {
+    setFailed(false);
+    setReload((n) => n + 1);
+  };
 
   const share = async () => {
+    // Trình duyệt không có bảng chia sẻ → sao chép nội dung
+    if (Platform.OS === 'web' && typeof navigator !== 'undefined' && !navigator.share) {
+      await Clipboard.setStringAsync(summary);
+      appAlert('Đã sao chép');
+      return;
+    }
     try {
       await Share.share({ message: summary });
     } catch (e: any) {
-      appAlert('Không chia sẻ được', e?.message ?? String(e));
+      if (e?.name === 'AbortError') return; // đóng bảng chia sẻ của trình duyệt
+      appAlert('Không chia sẻ được');
     }
   };
 
@@ -43,25 +110,41 @@ export default function WrappedScreen() {
     <View style={[styles.screen, { paddingTop: insets.top }]}>
       <StatusBar style={statusBarStyle} />
       <ScreenHeader title={`Tổng kết ${year}`} />
-      {error ? (
-        <Text style={styles.empty}>{error}</Text>
-      ) : !data ? (
+      {years.length > 1 && (
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          style={styles.yearsBar}
+          contentContainerStyle={styles.years}
+        >
+          {years.map((y) => (
+            <Chip key={y} label={String(y)} selected={y === year} onPress={() => chooseYear(y)} />
+          ))}
+        </ScrollView>
+      )}
+      {failed ? (
+        <EmptyState
+          icon="cloud-offline-outline"
+          title="Không tải được"
+          action={{ label: 'Thử lại', icon: 'refresh', onPress: retry }}
+        />
+      ) : !shown ? (
         <ActivityIndicator color={colors.accent} style={styles.loader} />
-      ) : data.checkIns === 0 ? (
-        <Text style={styles.empty}>Năm nay chưa có món nào</Text>
+      ) : shown.checkIns === 0 ? (
+        <EmptyState icon="restaurant-outline" title="Chưa có món nào" />
       ) : (
         <ScrollView contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 32 }]}>
           <View style={styles.hero}>
             <Text style={styles.heroLabel}>Năm {year} của bạn</Text>
-            <Text style={styles.heroNumber}>{data.checkIns}</Text>
+            <Text style={styles.heroNumber}>{shown.checkIns}</Text>
             <Text style={styles.heroSub}>
-              lần check-in tại {data.places} quán khác nhau
+              lần check-in tại {shown.places} quán khác nhau
             </Text>
           </View>
 
-          {data.topPlaces.length > 0 && (
+          {shown.topPlaces.length > 0 && (
             <Card title="Quán bạn ghé nhiều nhất">
-              {data.topPlaces.map((p, i) => (
+              {shown.topPlaces.map((p, i) => (
                 <View key={p.id} style={styles.rankRow}>
                   <Text style={styles.rank}>{i + 1}</Text>
                   <Text style={styles.rankName} numberOfLines={1}>
@@ -74,34 +157,31 @@ export default function WrappedScreen() {
           )}
 
           <View style={styles.pair}>
-            {data.busiestMonth && (
-              <Mini icon="calendar" label="Tháng ăn nhiều nhất" value={`Tháng ${data.busiestMonth.month}`} sub={`${data.busiestMonth.count} lần`} />
+            {shown.busiestMonth && (
+              <Mini icon="calendar" label="Tháng ăn nhiều nhất" value={`Tháng ${shown.busiestMonth.month}`} sub={`${shown.busiestMonth.count} lần`} />
             )}
-            {data.tagCounts[0] && (
-              <Mini icon="restaurant" label="Gu của bạn" value={tagLabel(data.tagCounts[0].tag)} sub={`${data.tagCounts[0].count} lần`} />
+            {shown.tagCounts[0] && (
+              <Mini icon="restaurant" label="Gu của bạn" value={tagLabel(shown.tagCounts[0].tag)} sub={`${shown.tagCounts[0].count} lần`} />
             )}
           </View>
 
-          {data.topDish && (
+          {shown.topDish && (
             <Card title="Món bạn ăn nhiều nhất">
-              <Text style={styles.big}>{data.topDish.name}</Text>
-              <Text style={styles.muted}>{data.topDish.count} lần</Text>
+              <Text style={styles.big}>{shown.topDish.name}</Text>
+              <Text style={styles.muted}>{shown.topDish.count} lần</Text>
             </Card>
           )}
 
-          {data.totalSpent > 0 && (
+          {shown.totalSpent > 0 && (
             <Card title="Đã chi cho các bữa có ghi giá">
-              <Text style={styles.big}>{formatMoney(data.totalSpent)}</Text>
+              <Text style={styles.big}>{formatMoney(shown.totalSpent)}</Text>
               <Text style={styles.muted}>
-                qua {data.spentCount} bữa · trung bình {formatMoney(Math.round(data.totalSpent / data.spentCount))}/bữa
+                qua {shown.spentCount} bữa · trung bình {formatMoney(Math.round(shown.totalSpent / shown.spentCount))}/bữa
               </Text>
             </Card>
           )}
 
-          <Pressable style={({ pressed }) => [styles.shareBtn, pressed && styles.pressed]} onPress={share}>
-            <Ionicons name="share-outline" size={18} color={colors.onAccent} />
-            <Text style={styles.shareText}>Chia sẻ tổng kết</Text>
-          </Pressable>
+          <Button label="Chia sẻ tổng kết" icon="share-outline" size="lg" full onPress={share} style={styles.share} />
         </ScrollView>
       )}
     </View>
@@ -151,7 +231,8 @@ function Mini({
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.bg },
   loader: { marginTop: 40 },
-  empty: { color: colors.textMuted, fontSize: 15, textAlign: 'center', marginTop: 60, paddingHorizontal: 32, lineHeight: 22 },
+  yearsBar: { flexGrow: 0 },
+  years: { paddingHorizontal: 16, paddingBottom: 8, gap: 8 },
   content: { padding: 16, gap: 12 },
   hero: {
     backgroundColor: colors.accent,
@@ -181,16 +262,5 @@ const styles = StyleSheet.create({
   miniValue: { color: colors.text, fontWeight: '900', fontSize: 20 },
   big: { color: colors.text, fontWeight: '900', fontSize: 24 },
   muted: { color: colors.textMuted, fontSize: 14 },
-  shareBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-    height: 52,
-    borderRadius: radius.pill,
-    backgroundColor: colors.brown,
-    marginTop: 4,
-  },
-  shareText: { color: colors.onAccent, fontWeight: '800', fontSize: 16 },
-  pressed: { opacity: 0.85 },
+  share: { marginTop: 4 },
 });

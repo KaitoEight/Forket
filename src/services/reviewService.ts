@@ -14,8 +14,11 @@ export type Review = {
   /** Lần check-in (món) mà đánh giá này gắn vào */
   post_id?: string | null;
   post?: ReviewPost | null;
-  author: { id: string; username: string; display_name: string } | null;
+  author: { id: string; username: string; display_name: string; avatar_url: string | null } | null;
 };
+
+/** Số đánh giá tối đa tải về cho 1 quán. Đủ số này thì danh sách có thể bị cắt → đừng tự tính điểm quán từ nó */
+export const REVIEWS_PAGE = 50;
 
 /** Món ăn của lần check-in được gắn với đánh giá */
 export type ReviewPost = {
@@ -36,8 +39,8 @@ export async function fetchReviews(placeId: string): Promise<Review[]> {
       .select(fields)
       .eq('place_id', placeId)
       .order('updated_at', { ascending: false })
-      .limit(50);
-  const base = 'id, place_id, user_id, rating, comment, updated_at, author:profiles(id, username, display_name)';
+      .limit(REVIEWS_PAGE);
+  const base = 'id, place_id, user_id, rating, comment, updated_at, author:profiles(id, username, display_name, avatar_url)';
   let { data, error } = await query(`${base}, post_id, ${POST_EMBED}`);
   // Server chưa chạy 20261215020000_review_post_link.sql → chưa có cột post_id
   if (error && (error.code === '42703' || error.code === 'PGRST200')) {
@@ -90,10 +93,20 @@ export async function fetchMyUnreviewedPosts(placeId: string, ignoreReviewId?: s
 const NEED_LINK_SQL =
   'Server chưa hỗ trợ gắn đánh giá với món: hãy chạy file SQL 20261215020000_review_post_link.sql trong Supabase.';
 
+/** Lỗi đã đổi lời nhắn nhưng vẫn giữ mã lỗi gốc của server (nơi gọi còn phân biệt được) */
+function withCode(e: Error, code: string | undefined) {
+  if (code) Object.assign(e, { code });
+  return e;
+}
+
+/** Server chưa có cột post_id */
+const isMissingColumn = (code: string | undefined) => code === 'PGRST204' || code === '42703';
+
 /**
  * Viết đánh giá mới (không có reviewId) hoặc sửa 1 đánh giá của tôi (có reviewId).
  * Mỗi người viết được nhiều đánh giá cho 1 quán (tối đa 10).
  * postId: gắn với 1 lần check-in của tôi ở quán này (undefined = giữ nguyên, null = bỏ gắn).
+ * Server chưa có cột post_id → tự lưu lại 1 lần không gắn món. Lỗi ném ra luôn giữ `code` của server.
  */
 export async function saveReview(
   placeId: string,
@@ -105,10 +118,9 @@ export async function saveReview(
   const userId = await requireUserId();
   const cleaned = comment === undefined ? undefined : cleanText(comment ?? '').trim() || null;
   const explain = (error: { code?: string; message?: string }) => {
-    // Cột post_id chưa có trên server
-    if (error.code === 'PGRST204' || error.code === '42703') return setupError(NEED_LINK_SQL);
+    if (isMissingColumn(error.code)) return withCode(setupError(NEED_LINK_SQL), error.code);
     if (error.code === '23505' && error.message?.includes('reviews_post_uidx')) {
-      return new Error('Món này đã có đánh giá rồi. Hãy sửa đánh giá cũ hoặc chọn món khác.');
+      return withCode(new Error('Món này đã có đánh giá'), error.code);
     }
     return error;
   };
@@ -116,17 +128,27 @@ export async function saveReview(
     const patch: Record<string, unknown> = { rating, updated_at: new Date().toISOString() };
     if (cleaned !== undefined) patch.comment = cleaned;
     if (postId !== undefined) patch.post_id = postId;
-    const { error } = await supabase.from('reviews').update(patch).eq('id', reviewId).eq('user_id', userId);
+    const update = () => supabase.from('reviews').update(patch).eq('id', reviewId).eq('user_id', userId);
+    let { error } = await update();
+    if (error && isMissingColumn(error.code) && 'post_id' in patch) {
+      delete patch.post_id;
+      ({ error } = await update());
+    }
     if (error) throw explain(error);
   } else {
     const row: Record<string, unknown> = { place_id: placeId, user_id: userId, rating, comment: cleaned ?? null };
     if (postId) row.post_id = postId;
-    const { error } = await supabase.from('reviews').insert(row);
+    let { error } = await supabase.from('reviews').insert(row);
+    if (error && isMissingColumn(error.code) && 'post_id' in row) {
+      delete row.post_id;
+      ({ error } = await supabase.from('reviews').insert(row));
+    }
     if (error) {
       // Server chưa bỏ ràng buộc "1 đánh giá / quán"
       if (error.code === '23505' && !error.message?.includes('reviews_post_uidx')) {
-        throw setupError(
-          'Server chưa cho viết nhiều đánh giá: hãy chạy file SQL 20261214020000_multi_reviews.sql trong Supabase.'
+        throw withCode(
+          setupError('Server chưa cho viết nhiều đánh giá: hãy chạy file SQL 20261214020000_multi_reviews.sql trong Supabase.'),
+          error.code
         );
       }
       throw explain(error);
@@ -151,22 +173,28 @@ export async function deleteMyReview(placeId: string) {
   invalidatePlaceStats(placeId);
 }
 
-/** Lắng nghe đánh giá của 1 quán thay đổi (thêm/sửa/xoá). Trả về hàm huỷ. */
-export function subscribeToReviews(placeId: string, onChange: () => void) {
+/**
+ * Lắng nghe đánh giá của 1 quán thay đổi (thêm/sửa/xoá). Trả về hàm huỷ.
+ * DELETE của bảng có RLS chỉ mang khoá chính, không lọc theo quán được (và không qua RLS) → báo kèm id
+ * đánh giá bị xoá; nơi nhận chỉ bỏ đánh giá đó khi đang giữ nó, id lạ thì bỏ qua (không tải lại).
+ */
+export function subscribeToReviews(placeId: string, onChange: (deletedReviewId?: string) => void) {
   const channel = supabase
     .channel(`reviews-${placeId}-${Math.random().toString(36).slice(2)}`)
     .on(
       'postgres_changes',
       { event: 'INSERT', schema: 'public', table: 'reviews', filter: `place_id=eq.${placeId}` },
-      onChange
+      () => onChange()
     )
     .on(
       'postgres_changes',
       { event: 'UPDATE', schema: 'public', table: 'reviews', filter: `place_id=eq.${placeId}` },
-      onChange
+      () => onChange()
     )
-    // DELETE không lọc theo cột được → tải lại khi có bất kỳ đánh giá nào bị xoá (RLS đã lọc)
-    .on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'reviews' }, onChange)
+    .on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'reviews' }, (payload) => {
+      const id = (payload.old as { id?: string } | null)?.id;
+      if (id) onChange(id);
+    })
     .subscribe();
   return () => {
     supabase.removeChannel(channel);

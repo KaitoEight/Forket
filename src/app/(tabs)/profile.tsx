@@ -1,13 +1,14 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { Image } from 'expo-image';
-import { router, useFocusEffect } from 'expo-router';
+import { router, useFocusEffect, useScrollToTop } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import { useCallback, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Pressable,
   RefreshControl,
   ScrollView,
+  type ScrollViewInstance,
   StyleSheet,
   useWindowDimensions,
   View,
@@ -21,9 +22,12 @@ import { MustTryButton } from '@/components/MustTryButton';
 import { NotificationBell } from '@/components/NotificationBell';
 import { PostViewer } from '@/components/PostViewer';
 import { PlaceRow } from '@/components/PlaceRow';
+import { TimeAgo } from '@/components/PostInfo';
+import { SetupChecklist } from '@/components/SetupChecklist';
 import { ShareCardSheet, canShareCard, type ShareCardPost } from '@/components/ShareCardSheet';
 import { StarRating } from '@/components/StarRating';
 import { TabHeader } from '@/components/TabHeader';
+import { Button } from '@/components/ui/Button';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { SegmentedControl, type SegmentOption } from '@/components/ui/SegmentedControl';
 import { colors, radius, shadowSm, statusBarStyle, type } from '@/constants/theme';
@@ -31,9 +35,14 @@ import { usePlacesByIds } from '@/hooks/usePlacesByIds';
 import { useAuth } from '@/lib/auth';
 import { computeStreak, fetchCheckInDays, type Streak } from '@/services/diaryService';
 import { useMustTryIds } from '@/services/mustTryService';
+import { friendlyError } from '@/services/placeService';
 import { deleteReview } from '@/services/reviewService';
-import { countIncomingRequests } from '@/services/friendService';
-import { deletePost, timeAgo } from '@/services/postService';
+import {
+  deletePostWithReviews,
+  fetchMyCheckInStats,
+  planPostDelete,
+  type PostDeletePlan,
+} from '@/services/postService';
 import {
   countFriends,
   fetchMyPosts,
@@ -45,6 +54,20 @@ import { appAlert } from '@/lib/appAlert';
 import { formatMoney } from '@/lib/money';
 
 type Section = 'posts' | 'saved' | 'reviews';
+
+/** Số ảnh mỗi lần tải lưới Check-in */
+const POSTS_PAGE = 90;
+
+/**
+ * Gộp trang đầu vừa tải lại vào lưới: trong khoảng thời gian trang đó phủ, server là đúng (bỏ ảnh đã xoá);
+ * ảnh cũ hơn đã tải bằng "Xem thêm" giữ nguyên.
+ */
+function mergeFirstPage(current: MyPost[], page: MyPost[]) {
+  const oldest = page[page.length - 1]?.created_at;
+  if (page.length < POSTS_PAGE || !oldest) return page;
+  const ids = new Set(page.map((p) => p.id));
+  return [...page, ...current.filter((p) => p.created_at < oldest && !ids.has(p.id))];
+}
 
 const SECTIONS: SegmentOption<Section>[] = [
   { key: 'posts', label: 'Check-in', icon: 'camera-outline' },
@@ -60,9 +83,15 @@ export default function ProfileScreen() {
   const [posts, setPosts] = useState<MyPost[]>([]);
   const [reviews, setReviews] = useState<MyReview[]>([]);
   const [friends, setFriends] = useState(0);
-  const [requests, setRequests] = useState(0);
+  // Tổng số check-in / quán đã đi đếm trên server (lưới ảnh chỉ tải từng trang)
+  const [stats, setStats] = useState<{ posts: number; places: number } | null>(null);
+  const [postsFailed, setPostsFailed] = useState(false);
+  const [reviewsFailed, setReviewsFailed] = useState(false);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  // Trang cuối đã tải về ít hơn 1 trang → hết ảnh cũ hơn (dùng khi chưa đếm được tổng trên server)
+  const [postsEnded, setPostsEnded] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [section, setSection] = useState<Section>('posts');
   const [viewerIndex, setViewerIndex] = useState<number | null>(null);
   const [sharePost, setSharePost] = useState<ShareCardPost | null>(null);
@@ -70,20 +99,58 @@ export default function ProfileScreen() {
   const savedIds = useMustTryIds();
   const saved = usePlacesByIds(savedIds);
 
+  // Bấm lại tab Hồ sơ → cuộn lên đầu
+  const scrollRef = useRef<ScrollViewInstance>(null);
+  useScrollToTop(scrollRef);
+
   const load = useCallback(async () => {
-    const [p, r, f, q, d] = await Promise.allSettled([
-      fetchMyPosts(),
+    const [p, r, f, d, s] = await Promise.allSettled([
+      fetchMyPosts(POSTS_PAGE),
       fetchMyReviews(),
       countFriends(),
-      countIncomingRequests(),
       fetchCheckInDays(),
+      fetchMyCheckInStats(),
     ]);
-    if (p.status === 'fulfilled') setPosts(p.value);
+    // Lỗi tải → giữ dữ liệu cũ (nếu có), màn trống thì hiện "Không tải được" thay vì "Chưa có…"
+    if (p.status === 'fulfilled') {
+      const page = p.value;
+      // Trang đầu làm mới phần mới nhất; ảnh cũ hơn đã tải bằng "Xem thêm" vẫn giữ
+      setPosts((prev) => mergeFirstPage(prev, page));
+      if (page.length < POSTS_PAGE) setPostsEnded(true);
+    }
+    setPostsFailed(p.status === 'rejected');
     if (r.status === 'fulfilled') setReviews(r.value);
+    setReviewsFailed(r.status === 'rejected');
     if (f.status === 'fulfilled') setFriends(f.value);
-    if (q.status === 'fulfilled') setRequests(q.value);
     if (d.status === 'fulfilled') setStreak(computeStreak(d.value));
+    if (s.status === 'fulfilled') setStats(s.value);
   }, []);
+
+  const retry = () => {
+    setLoading(true);
+    load().finally(() => setLoading(false));
+  };
+
+  // Tải trang ảnh cũ hơn vào lưới (theo created_at của ảnh cũ nhất đang có)
+  const hasMorePosts = stats ? posts.length < stats.posts : !postsEnded && posts.length >= POSTS_PAGE;
+  const loadMorePosts = async () => {
+    const oldest = posts[posts.length - 1]?.created_at;
+    if (loadingMore || !oldest) return;
+    setLoadingMore(true);
+    try {
+      const older = await fetchMyPosts(POSTS_PAGE, oldest);
+      if (older.length < POSTS_PAGE) setPostsEnded(true);
+      setPosts((prev) => {
+        const ids = new Set(prev.map((p) => p.id));
+        return [...prev, ...older.filter((p) => !ids.has(p.id))];
+      });
+    } catch (e: any) {
+      console.warn('Không tải thêm được ảnh:', e?.message ?? e);
+      appAlert('Không tải được');
+    } finally {
+      setLoadingMore(false);
+    }
+  };
 
   // Mỗi lần mở tab Hồ sơ → cập nhật (vừa check-in món mới, vừa kết bạn…)
   useFocusEffect(
@@ -96,57 +163,38 @@ export default function ProfileScreen() {
     }, [load])
   );
 
-  // Ảnh cuối của quán + tôi đã đánh giá quán đó → xoá luôn mọi đánh giá của tôi ở quán (nếu không, quán vẫn hiện sao trên bản đồ).
-  // Ảnh có đánh giá gắn riêng với món đó → xoá luôn đánh giá ấy (món không còn thì đánh giá món đó cũng hết nghĩa).
-  const deletePlan = (post: MyPost) => {
-    const placeId = post.place?.id;
-    const isLast = !!placeId && !posts.some((p) => p.id !== post.id && p.place?.id === placeId);
-    const atPlace = placeId ? reviews.filter((r) => r.place?.id === placeId) : [];
-    const linked = reviews.filter((r) => r.post_id === post.id);
-    if (isLast && atPlace.length > 0) {
-      return {
-        reviewIds: atPlace.map((r) => r.id),
-        title: 'Xoá ảnh?',
-        message: `Đây là ảnh cuối của bạn ở ${post.place?.name}. Đánh giá của bạn về quán này cũng sẽ bị xoá.`,
-        confirmText: 'Xoá ảnh và đánh giá',
-      };
-    }
-    if (linked.length > 0) {
-      return {
-        reviewIds: linked.map((r) => r.id),
-        title: 'Xoá ảnh?',
-        message: 'Đánh giá bạn đã gắn với món này cũng sẽ bị xoá.',
-        confirmText: 'Xoá ảnh và đánh giá',
-      };
-    }
-    return {
-      reviewIds: [] as string[],
-      title: 'Xoá ảnh?',
-      message: 'Ảnh, lời nhắn và cảm xúc trên ảnh sẽ bị xoá vĩnh viễn.',
-      confirmText: 'Xoá',
-    };
+  // Xoá ảnh kèm đánh giá liên quan (planPostDelete hỏi server: ảnh cuối ở quán? đánh giá gắn món?).
+  // Ném lỗi chỉ khi chưa xoá được ảnh; ảnh đã xoá thì gỡ khỏi lưới ngay dù đánh giá xoá hỏng.
+  const performDelete = async (post: MyPost, plan: PostDeletePlan | null) => {
+    const { deletedReviewIds, failedReviews } = await deletePostWithReviews(post, plan);
+    setPosts((prev) => prev.filter((p) => p.id !== post.id));
+    if (deletedReviewIds.length > 0) setReviews((prev) => prev.filter((r) => !deletedReviewIds.includes(r.id)));
+    fetchMyCheckInStats()
+      .then(setStats)
+      .catch(() => {});
+    if (failedReviews > 0) appAlert('Không xoá được đánh giá');
   };
 
-  // Xoá thật (ném lỗi nếu thất bại để nơi gọi báo)
-  const performDelete = async (post: MyPost, reviewIds: string[]) => {
-    await deletePost(post);
-    if (reviewIds.length > 0 && post.place) {
-      for (const id of reviewIds) await deleteReview(id, post.place.id);
-      setReviews((prev) => prev.filter((r) => !reviewIds.includes(r.id)));
-    }
-    setPosts((prev) => prev.filter((p) => p.id !== post.id));
+  const deleteFailed = (e: any) => {
+    console.warn('Không xoá được ảnh:', e?.message ?? e);
+    appAlert('Không xoá được');
   };
 
   // Xoá từ lưới ảnh (nhấn giữ): hộp xác nhận hệ thống
-  const confirmDelete = (post: MyPost) => {
-    const plan = deletePlan(post);
+  const confirmDelete = async (post: MyPost) => {
+    let plan: PostDeletePlan;
+    try {
+      plan = await planPostDelete(post);
+    } catch (e) {
+      deleteFailed(e);
+      return;
+    }
     appAlert(plan.title, plan.message, [
       { text: 'Thôi', style: 'cancel' },
       {
         text: plan.confirmText,
         style: 'destructive',
-        onPress: () =>
-          performDelete(post, plan.reviewIds).catch((e) => appAlert('Không xoá được', e?.message ?? String(e))),
+        onPress: () => performDelete(post, plan).catch(deleteFailed),
       },
     ]);
   };
@@ -186,14 +234,17 @@ export default function ProfileScreen() {
             await deleteReview(r.id, r.place.id);
             setReviews((prev) => prev.filter((x) => x.id !== r.id));
           } catch (e: any) {
-            appAlert('Không xoá được', e?.message ?? String(e));
+            appAlert('Không xoá được', friendlyError(e));
           }
         },
       },
     ]);
 
-  const placesVisited = new Set(posts.map((p) => p.place?.id).filter(Boolean)).size;
+  const placesVisited = stats?.places ?? new Set(posts.map((p) => p.place?.id).filter(Boolean)).size;
+  const checkIns = stats?.posts ?? posts.length;
   const tile = (width - 16 * 2 - 8 * 2) / 3;
+  // Ảnh đã gắn với 1 đánh giá món (không hiện lại ở đánh giá chung của quán)
+  const linkedPostIds = useMemo(() => new Set(reviews.map((x) => x.post_id).filter(Boolean)), [reviews]);
 
   return (
     <View style={[styles.screen, { paddingTop: insets.top + 8 }]}>
@@ -202,19 +253,16 @@ export default function ProfileScreen() {
         title="Hồ sơ"
         actions={
           <>
+            {/* Lời mời kết bạn đã có trong số trên chuông → nút này không cần số riêng */}
             <NotificationBell />
-            <IconButton
-              icon="person-add-outline"
-              label="Thêm bạn"
-              badge={requests}
-              onPress={() => router.push('/friends')}
-            />
+            <IconButton icon="person-add-outline" label="Thêm bạn" onPress={() => router.push('/friends')} />
             <IconButton icon="settings-outline" label="Cài đặt" onPress={() => router.push('/settings')} />
           </>
         }
       />
 
       <ScrollView
+        ref={scrollRef}
         contentContainerStyle={styles.content}
         refreshControl={
           <RefreshControl
@@ -228,11 +276,15 @@ export default function ProfileScreen() {
           />
         }
       >
+        {/* Việc cần làm cho tài khoản mới (tự ẩn khi xong / bị tắt) */}
+        <SetupChecklist />
+
         {/* Ảnh đại diện + tên */}
         <View style={styles.top}>
           <Pressable
             style={styles.avatarRing}
             onPress={() => router.push('/settings/profile')}
+            accessibilityRole="button"
             accessibilityLabel="Sửa hồ sơ"
           >
             {profile && (
@@ -249,7 +301,12 @@ export default function ProfileScreen() {
             {profile?.bio ? (
               <Text style={styles.bio}>{profile.bio}</Text>
             ) : (
-              <Pressable onPress={() => router.push('/settings/profile')} hitSlop={6}>
+              <Pressable
+                style={styles.addBioBtn}
+                onPress={() => router.push('/settings/profile')}
+                accessibilityRole="button"
+                accessibilityLabel="Thêm bio"
+              >
                 <Text style={styles.addBio}>+ Thêm bio</Text>
               </Pressable>
             )}
@@ -279,7 +336,7 @@ export default function ProfileScreen() {
         <View style={styles.stats}>
           <Stat value={placesVisited} label="Quán đã đi" />
           <View style={styles.statDivider} />
-          <Stat value={posts.length} label="Check-in" />
+          <Stat value={checkIns} label="Check-in" />
           <View style={styles.statDivider} />
           <Stat value={friends} label="Bạn bè" onPress={() => router.push('/friends')} />
         </View>
@@ -329,41 +386,76 @@ export default function ProfileScreen() {
           <ActivityIndicator color={colors.accent} style={styles.loader} />
         ) : section === 'posts' ? (
           posts.length === 0 ? (
-            <EmptyState
-              compact
-              icon="camera-outline"
-              title="Chưa có món nào"
-              action={{ label: 'Check-in', icon: 'camera', onPress: () => router.push('/camera') }}
-            />
+            postsFailed ? (
+              <EmptyState
+                compact
+                icon="cloud-offline-outline"
+                tone="danger"
+                title="Không tải được"
+                action={{ label: 'Thử lại', icon: 'refresh', onPress: retry }}
+              />
+            ) : (
+              <EmptyState
+                compact
+                icon="camera-outline"
+                title="Chưa có món nào"
+                action={{ label: 'Check-in', icon: 'camera', onPress: () => router.push('/camera') }}
+              />
+            )
           ) : (
-            <View style={styles.grid}>
-              {posts.map((p, i) => (
-                <Pressable
-                  key={p.id}
-                  style={[styles.tile, { width: tile, height: tile * 1.2 }]}
-                  onPress={() => setViewerIndex(i)}
-                  onLongPress={() => confirmDelete(p)}
-                  delayLongPress={450}
-                  accessibilityRole="button"
-                  accessibilityLabel={p.place?.name ? `Ảnh ở ${p.place.name}` : 'Ảnh check-in'}
-                >
-                  <Image
-                    source={{ uri: p.thumb_url ?? p.image_url }}
-                    style={StyleSheet.absoluteFill}
-                    contentFit="cover"
-                    transition={150}
-                  />
-                  <View style={styles.tileShade} />
-                  <Text style={styles.tileText} numberOfLines={2}>
-                    {p.place?.name ?? timeAgo(p.created_at)}
-                  </Text>
-                </Pressable>
-              ))}
+            <View style={styles.gridWrap}>
+              <View style={styles.grid}>
+                {posts.map((p, i) => (
+                  <Pressable
+                    key={p.id}
+                    style={[styles.tile, { width: tile, height: tile * 1.2 }]}
+                    onPress={() => setViewerIndex(i)}
+                    onLongPress={() => confirmDelete(p)}
+                    delayLongPress={450}
+                    accessibilityRole="button"
+                    accessibilityLabel={`${p.video_url ? 'Video' : 'Ảnh'} ${p.place?.name ? `ở ${p.place.name}` : 'check-in'}`}
+                  >
+                    <Image
+                      source={{ uri: p.thumb_url ?? p.image_url }}
+                      style={StyleSheet.absoluteFill}
+                      contentFit="cover"
+                      transition={150}
+                    />
+                    <View style={styles.tileShade} />
+                    {p.video_url ? (
+                      <View style={styles.tileVideo} pointerEvents="none">
+                        <Ionicons name="play" size={12} color={colors.onPhoto} />
+                      </View>
+                    ) : null}
+                    <Text style={styles.tileText} numberOfLines={2}>
+                      {p.place?.name ?? <TimeAgo iso={p.created_at} />}
+                    </Text>
+                  </Pressable>
+                ))}
+              </View>
+              {hasMorePosts && (
+                <Button
+                  label="Xem thêm"
+                  variant="secondary"
+                  size="sm"
+                  loading={loadingMore}
+                  onPress={loadMorePosts}
+                  style={styles.more}
+                />
+              )}
             </View>
           )
         ) : section === 'saved' ? (
           saved.loading ? (
             <ActivityIndicator color={colors.accent} style={styles.loader} />
+          ) : saved.error ? (
+            <EmptyState
+              compact
+              icon="cloud-offline-outline"
+              tone="danger"
+              title="Không tải được"
+              action={{ label: 'Thử lại', icon: 'refresh', onPress: saved.reload }}
+            />
           ) : saved.rows.length === 0 ? (
             <EmptyState compact icon="heart-outline" title="Chưa lưu quán nào" />
           ) : (
@@ -374,14 +466,23 @@ export default function ProfileScreen() {
             </View>
           )
         ) : reviews.length === 0 ? (
-          <EmptyState compact icon="star-outline" title="Chưa đánh giá quán nào" />
+          reviewsFailed ? (
+            <EmptyState
+              compact
+              icon="cloud-offline-outline"
+              tone="danger"
+              title="Không tải được"
+              action={{ label: 'Thử lại', icon: 'refresh', onPress: retry }}
+            />
+          ) : (
+            <EmptyState compact icon="star-outline" title="Chưa đánh giá quán nào" />
+          )
         ) : (
           <View style={styles.reviewList}>
             {reviews.map((r, ri) => {
               // Mọi ảnh check-in của tôi ở quán này (1 quán có thể có nhiều ảnh)
               // (chỉ hiện ở đánh giá đầu tiên của mỗi quán để không lặp ảnh)
               // Đánh giá gắn với món → hiện đúng ảnh món đó; đánh giá chưa gắn → hiện các ảnh chưa gắn của quán
-              const linkedPostIds = new Set(reviews.map((x) => x.post_id).filter(Boolean));
               const firstOfPlace =
                 !r.place || reviews.findIndex((x) => !x.post_id && x.place?.id === r.place!.id) === ri;
               const placePosts = r.post_id
@@ -410,7 +511,7 @@ export default function ProfileScreen() {
                       ) : null}
                       <View style={styles.reviewMeta}>
                         <StarRating value={r.rating} size={12} />
-                        <Text style={styles.reviewTime}>{timeAgo(r.updated_at)}</Text>
+                        <TimeAgo iso={r.updated_at} style={styles.reviewTime} />
                       </View>
                     </View>
                     {r.place && (
@@ -465,12 +566,9 @@ export default function ProfileScreen() {
               }
             : undefined
         }
-        // Xác nhận ngay trong màn xem ảnh, xoá xong ở lại xem ảnh còn lại
-        deleteInfo={(post) => deletePlan(post as MyPost)}
-        onDelete={async (post) => {
-          await performDelete(post as MyPost, deletePlan(post as MyPost).reviewIds);
-          if (posts.length <= 1) setViewerIndex(null);
-        }}
+        // Xác nhận ngay trong màn xem ảnh, xoá xong ở lại xem ảnh còn lại (hết ảnh thì trình xem tự đóng)
+        deleteInfo={(post) => planPostDelete(post)}
+        onDelete={(post, plan) => performDelete(post as MyPost, plan)}
       />
 
       <ShareCardSheet post={sharePost} onClose={() => setSharePost(null)} />
@@ -498,7 +596,8 @@ function Stat({ value, label, onPress }: { value: number; label: string; onPress
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.bg },
   bio: { color: colors.text, fontSize: 14, lineHeight: 20, marginTop: 2 },
-  addBio: { color: colors.accent, fontSize: 14, fontWeight: '700', marginTop: 2 },
+  addBioBtn: { alignSelf: 'flex-start', minHeight: 44, justifyContent: 'center', marginVertical: -8 },
+  addBio: { color: colors.accent, fontSize: 14, fontWeight: '700' },
   privateChip: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -567,7 +666,20 @@ const styles = StyleSheet.create({
   navTitle: { color: colors.text, fontWeight: '800', fontSize: 14 },
   navSub: { color: colors.textMuted, fontWeight: '500', fontSize: 12 },
   loader: { marginTop: 24 },
+  gridWrap: { gap: 12 },
   grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  more: { alignSelf: 'center' },
+  tileVideo: {
+    position: 'absolute',
+    top: 6,
+    right: 6,
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    backgroundColor: colors.overlay,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   tile: { borderRadius: 16, overflow: 'hidden', backgroundColor: colors.surfaceHigh, justifyContent: 'flex-end' },
   tileShade: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, backgroundColor: 'rgba(0,0,0,0.18)' },
   tileText: {

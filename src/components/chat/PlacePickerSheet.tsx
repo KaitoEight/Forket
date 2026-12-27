@@ -1,6 +1,6 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { Image } from 'expo-image';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -36,25 +36,42 @@ export function PlacePickerSheet({ visible, onClose, onSend }: Props) {
   const [results, setResults] = useState<PickedPlace[]>([]);
   const [searching, setSearching] = useState(false);
   const [picked, setPicked] = useState<PickedPlace | null>(null);
+  // Số thứ tự lần tìm: kết quả của lần tìm cũ về muộn thì bỏ
+  const searchSeq = useRef(0);
 
+  // Mỗi lần mở bảng → tải lại "Đã đi gần đây" (bảng sống suốt khung chat, có thể vừa check-in quán mới)
   useEffect(() => {
-    if (!visible || recent) return;
+    if (!visible) return;
+    let active = true;
     fetchMyPosts()
-      .then((posts) =>
-        setRecent(groupVisits(posts).slice(0, 8).map((v) => ({ id: v.id, name: v.name, cover: v.cover })))
-      )
-      .catch(() => setRecent([]));
-  }, [visible, recent]);
+      .then((posts) => {
+        if (active) setRecent(groupVisits(posts).slice(0, 8).map((v) => ({ id: v.id, name: v.name, cover: v.cover })));
+      })
+      .catch(() => {
+        if (active) setRecent((prev) => prev ?? []);
+      });
+    return () => {
+      active = false;
+    };
+  }, [visible]);
 
   useEffect(() => {
     const q = query.trim();
+    const seq = ++searchSeq.current;
     if (!q) return; // ô trống → hiện quán đi gần đây
     const t = setTimeout(() => {
       setSearching(true);
       searchPlaces(q)
-        .then((list) => setResults(list.map((p) => ({ id: p.id, name: p.name, address: p.address, cover: p.cover_url }))))
-        .catch(() => setResults([]))
-        .finally(() => setSearching(false));
+        .then((list) => {
+          if (seq !== searchSeq.current) return;
+          setResults(list.map((p) => ({ id: p.id, name: p.name, address: p.address, cover: p.cover_url })));
+        })
+        .catch(() => {
+          if (seq === searchSeq.current) setResults([]);
+        })
+        .finally(() => {
+          if (seq === searchSeq.current) setSearching(false);
+        });
     }, 300);
     return () => clearTimeout(t);
   }, [query]);
@@ -62,6 +79,7 @@ export function PlacePickerSheet({ visible, onClose, onSend }: Props) {
   const close = () => {
     setPicked(null);
     setQuery('');
+    setSearching(false);
     onClose();
   };
 
@@ -95,7 +113,7 @@ export function PlacePickerSheet({ visible, onClose, onSend }: Props) {
                   placeholderTextColor={colors.textMuted}
                   autoCorrect={false}
                 />
-                {searching && <ActivityIndicator size="small" color={colors.textMuted} />}
+                {searching && !!query.trim() && <ActivityIndicator size="small" color={colors.textMuted} />}
               </View>
               <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.list}>
                 {!query.trim() && <Text style={styles.section}>Đã đi gần đây</Text>}
@@ -161,16 +179,17 @@ export function ModeStep({
     setSending(true);
     try {
       await onSend(mode, note, mode === 'invite' ? inviteAt : null);
-    } finally {
-      setSending(false);
+    } catch {
+      // nơi gọi đã báo lỗi; giữ nguyên bước này để thử lại
     }
+    setSending(false);
   };
 
   return (
     <View style={styles.modeWrap}>
       <View style={styles.modeHeader}>
         {onBack && (
-          <Pressable onPress={onBack} hitSlop={8} accessibilityLabel="Chọn quán khác">
+          <Pressable onPress={onBack} style={styles.backBtn} accessibilityRole="button" accessibilityLabel="Chọn quán khác">
             <Ionicons name="arrow-back" size={22} color={colors.text} />
           </Pressable>
         )}
@@ -180,20 +199,8 @@ export function ModeStep({
       </View>
 
       <View style={styles.modes}>
-        <ModeOption
-          active={mode === 'place'}
-          icon="location"
-          title="Chia sẻ quán"
-          sub="Chỉ gửi card quán"
-          onPress={() => setMode('place')}
-        />
-        <ModeOption
-          active={mode === 'invite'}
-          icon="restaurant"
-          title="Rủ đi"
-          sub="Có vote Đi / Thôi"
-          onPress={() => setMode('invite')}
-        />
+        <ModeOption active={mode === 'place'} icon="location" title="Chia sẻ quán" onPress={() => setMode('place')} />
+        <ModeOption active={mode === 'invite'} icon="restaurant" title="Rủ đi" onPress={() => setMode('invite')} />
       </View>
 
       <TextInput
@@ -221,13 +228,11 @@ function ModeOption({
   active,
   icon,
   title,
-  sub,
   onPress,
 }: {
   active: boolean;
   icon: React.ComponentProps<typeof Ionicons>['name'];
   title: string;
-  sub: string;
   onPress: () => void;
 }) {
   return (
@@ -240,7 +245,6 @@ function ModeOption({
     >
       <Ionicons name={icon} size={20} color={active ? colors.onAccent : colors.accent} />
       <Text style={[styles.modeTitle, active && styles.modeTitleActive]}>{title}</Text>
-      <Text style={[styles.modeSub, active && styles.modeSubActive]}>{sub}</Text>
     </Pressable>
   );
 }
@@ -289,7 +293,8 @@ const styles = StyleSheet.create({
   name: { color: colors.text, fontWeight: '700', fontSize: 15 },
   sub: { color: colors.textMuted, fontSize: 12 },
   modeWrap: { gap: 12 },
-  modeHeader: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  modeHeader: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  backBtn: { width: 44, height: 44, marginLeft: -10, alignItems: 'center', justifyContent: 'center' },
   modes: { flexDirection: 'row', gap: 10 },
   timeLabel: { ...type.overline, color: colors.textMuted },
   mode: {
@@ -304,8 +309,6 @@ const styles = StyleSheet.create({
   modeActive: { backgroundColor: colors.accent, borderColor: colors.accent },
   modeTitle: { color: colors.text, fontWeight: '800', fontSize: 15, marginTop: 4 },
   modeTitleActive: { color: colors.onAccent },
-  modeSub: { color: colors.textMuted, fontSize: 12, lineHeight: 16 },
-  modeSubActive: { color: colors.accentSoft },
   note: {
     backgroundColor: colors.surface,
     borderWidth: 1,

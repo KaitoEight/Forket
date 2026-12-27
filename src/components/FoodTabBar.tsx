@@ -2,12 +2,13 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import { router } from 'expo-router';
 import type { BottomTabBarProps } from 'expo-router/js-tabs';
 import { useEffect, useState, type ComponentProps } from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { AppState, Pressable, StyleSheet, View } from 'react-native';
 
 import { Text } from '@/components/AppText';
 import { colors } from '@/constants/theme';
 import { useUnreadNotifications } from '@/hooks/useUnreadNotifications';
 import { useAuth } from '@/lib/auth';
+import { setAppBadge } from '@/lib/push';
 import { countUnreadMessages, onConversationRead, subscribeToMessages } from '@/services/chatService';
 
 type IconName = ComponentProps<typeof Ionicons>['name'];
@@ -35,17 +36,37 @@ export function FoodTabBar({ state, emitter, navigateToTab, insets }: BottomTabB
         .then((n) => active && setUnread(n))
         .catch(() => {});
     refreshUnread();
-    const unsubMessages = subscribeToMessages((_id, _conv, senderId) => {
-      if (senderId !== userId) refreshUnread();
-    });
+    const unsubMessages = subscribeToMessages(
+      (_id, _conv, senderId) => {
+        if (senderId !== userId) refreshUnread();
+      },
+      // Kênh realtime vừa nối lại (mất mạng, app ngủ) → có thể đã lỡ tin nhắn
+      refreshUnread
+    );
     // Vừa đọc 1 cuộc trò chuyện (server đã lưu) → đếm lại
     const unsubRead = onConversationRead(() => refreshUnread());
+    // Quay lại app từ nền → đếm lại (đã đọc ở máy khác, hoặc lỡ sự kiện lúc app ngủ)
+    const appState = AppState.addEventListener('change', (state) => {
+      if (state === 'active') refreshUnread();
+    });
     return () => {
       active = false;
       unsubMessages();
       unsubRead();
+      appState.remove();
     };
   }, [userId]);
+
+  // Số trên icon app = thông báo chưa đọc + tin nhắn chưa đọc
+  const badgeTotal = userId ? unread + requests : 0;
+  useEffect(() => {
+    setAppBadge(badgeTotal);
+    // Vừa cho phép thông báo ở Cài đặt rồi quay lại → đặt lại số
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') setAppBadge(badgeTotal);
+    });
+    return () => sub.remove();
+  }, [badgeTotal]);
 
   // Mở tab Tin nhắn → tải lại số tin chưa đọc (vừa đọc xong ở khung chat)
   const focusedName = state.routes[state.index]?.name;
@@ -75,8 +96,9 @@ export function FoodTabBar({ state, emitter, navigateToTab, insets }: BottomTabB
         key={route.key}
         accessibilityRole="tab"
         accessibilityState={{ selected: focused }}
-        accessibilityLabel={meta.label}
-        style={styles.tab}
+        // Trình đọc màn hình đọc luôn số trên chấm đỏ
+        accessibilityLabel={badge > 0 ? `${meta.label}, ${badge} chưa đọc` : meta.label}
+        style={({ pressed }) => [styles.tab, pressed && styles.tabPressed]}
         onPress={onPress}
       >
         <View>
@@ -130,6 +152,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 6,
   },
   tab: { flex: 1, alignItems: 'center', gap: 3, paddingVertical: 2 },
+  tabPressed: { opacity: 0.6 },
   label: { fontSize: 12, fontWeight: '600', color: colors.textMuted },
   labelActive: { color: colors.accent, fontWeight: '800' },
   centerSlot: { flex: 1, alignItems: 'center', gap: 3 },

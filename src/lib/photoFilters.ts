@@ -147,13 +147,18 @@ export function vignetteAlpha(edit: PhotoEdit) {
   return (edit.adjust.vignette / 100) * 0.75;
 }
 
+/** Bộ lọc có tác dụng không (độ mạnh 0 = như không dùng bộ lọc) */
+function hasFilter(edit: PhotoEdit) {
+  return edit.filterId !== 'none' && edit.strength > 0;
+}
+
 export function isEdited(edit: PhotoEdit) {
-  return edit.filterId !== 'none' || edit.doodle !== 'none' || edit.strokes.length > 0 || Object.values(edit.adjust).some((v) => v !== 0);
+  return hasFilter(edit) || edit.doodle !== 'none' || edit.strokes.length > 0 || Object.values(edit.adjust).some((v) => v !== 0);
 }
 
 /** Ảnh đang dùng bộ lọc / thanh chỉnh / nét vẽ chỉ dành cho Premium? */
 export function usesPremium(edit: PhotoEdit) {
-  if (!filterById(edit.filterId).free) return true;
+  if (hasFilter(edit) && !filterById(edit.filterId).free) return true;
   if (!DOODLES.find((d) => d.id === edit.doodle)?.free) return true;
   return ADJUST_TOOLS.some((t) => !t.free && edit.adjust[t.key] !== 0);
 }
