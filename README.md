@@ -310,6 +310,18 @@ Cần tài khoản [Apple Developer Program](https://developer.apple.com/program
    - Nhóm *External* có link công khai. Bản đầu tiên phải chờ Apple duyệt, và cần một tài khoản demo để Apple đăng nhập.
    - Mỗi bản build dùng được 90 ngày.
 
+## Test
+
+```bash
+npx tsc --noEmit
+npx expo lint
+bash supabase/tests/run.sh
+```
+
+`run.sh` dựng một Postgres tạm trên máy (cần cài PostgreSQL 15 trở lên), chạy mọi file trong `supabase/migrations` rồi kiểm tra quyền truy cập, app bản cũ, tính năng mới và việc chạy lại migration. Script không đụng tới Supabase thật. Trên Windows chạy bằng Git Bash.
+
+GitHub Actions ([`ci.yml`](.github/workflows/ci.yml)) chạy cả ba lệnh trên mỗi lần push và mỗi pull request.
+
 ## Kiểm tra quyền truy cập (RLS)
 
 Dán [`supabase/tests/rls_checks.sql`](supabase/tests/rls_checks.sql) vào SQL Editor. Script tạo 3 tài khoản giả, kiểm tra các tình huống bạn bè / người lạ / tắt chia sẻ / chặn / tin nhắn riêng / Must try của nhóm / vòng quay minigame, rồi tự hoàn tác. Kết quả cuối là `ALL RLS CHECKS PASSED (rolled back)` hoặc `FAILED: <quy tắc bị hở>`.

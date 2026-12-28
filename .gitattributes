@@ -1,0 +1,5 @@
+# File mới luôn lưu LF trong repo, máy nào cũng như nhau
+* text=auto
+# Script shell và workflow phải là LF cả trên Windows
+*.sh text eol=lf
+*.yml text eol=lf
