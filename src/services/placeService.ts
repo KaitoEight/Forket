@@ -61,18 +61,71 @@ export class LocationPermissionError extends Error {
   }
 }
 
-async function ensurePermission() {
+type Fix = { latitude: number; longitude: number; accuracy: number | null };
+
+// Trong nhà / tắt định vị, GPS có thể không bao giờ trả lời → quá thời gian này thì báo lỗi
+const GPS_TIMEOUT_MS = 20_000;
+
+/**
+ * Web: gọi thẳng trình duyệt. Không qua expo-location vì Safari luôn trả lời "chưa hỏi quyền",
+ * và lần hỏi của expo-location không có thời gian chờ → có thể treo mãi, bấm nút không thấy gì.
+ */
+function webPosition(maxAge: number, highAccuracy: boolean): Promise<Fix> {
+  return new Promise((resolve, reject) => {
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      reject(new Error('Không lấy được vị trí'));
+      return;
+    }
+    navigator.geolocation.getCurrentPosition(
+      ({ coords }) => resolve({ latitude: coords.latitude, longitude: coords.longitude, accuracy: coords.accuracy }),
+      (e) =>
+        // 1 = PERMISSION_DENIED: trình duyệt không hỏi lại nữa, phải bật trong cài đặt trang
+        reject(e.code === 1 ? new LocationPermissionError(true) : new Error('Không lấy được vị trí')),
+      { enableHighAccuracy: highAccuracy, maximumAge: maxAge, timeout: GPS_TIMEOUT_MS }
+    );
+  });
+}
+
+/** Hỏi quyền (nếu cần) rồi lấy vị trí; vị trí vừa có trong `maxAge` ms thì dùng luôn */
+async function getFix(opts: { maxAge: number; requiredAccuracy?: number; high: boolean }): Promise<Fix> {
+  if (Platform.OS === 'web') return webPosition(opts.maxAge, opts.high);
+
   const { status, canAskAgain } = await Location.requestForegroundPermissionsAsync();
   if (status !== 'granted') throw new LocationPermissionError(!canAskAgain);
+
+  const last = await Location.getLastKnownPositionAsync({
+    maxAge: opts.maxAge,
+    requiredAccuracy: opts.requiredAccuracy,
+  }).catch(() => null);
+  if (last) return last.coords;
+
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const fresh = await Promise.race([
+      Location.getCurrentPositionAsync({ accuracy: opts.high ? Location.Accuracy.High : Location.Accuracy.Balanced }),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error('Không lấy được vị trí')), GPS_TIMEOUT_MS);
+      }),
+    ]);
+    return fresh.coords;
+  } catch (e) {
+    console.warn('Không lấy được GPS:', e);
+    const on = await Location.hasServicesEnabledAsync().catch(() => true);
+    throw new Error(on ? 'Không lấy được vị trí' : 'Máy đang tắt định vị');
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /** Vị trí nhanh (dùng vị trí gần nhất nếu còn mới) — để căn giữa bản đồ */
-export async function getQuickPosition() {
-  await ensurePermission();
-  const last = await Location.getLastKnownPositionAsync({ maxAge: 5 * 60_000 });
-  if (last) return last.coords;
-  const fresh = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
-  return fresh.coords;
+export function getQuickPosition() {
+  return getFix({ maxAge: 5 * 60_000, high: false });
+}
+
+/** Toạ độ GPS chính xác để ghim quán (chưa tra địa chỉ). Vị trí vừa có ≤ 30s, sai số ≤ 50m thì dùng luôn */
+export async function getGpsFix() {
+  const { latitude, longitude, accuracy } = await getFix({ maxAge: 30_000, requiredAccuracy: 50, high: true });
+  return { latitude, longitude, accuracy: accuracy ?? 50 };
 }
 
 /**
@@ -80,6 +133,19 @@ export async function getQuickPosition() {
  * Trả về hàm huỷ.
  */
 export function watchUserPosition(onMove: (pos: { latitude: number; longitude: number }) => void) {
+  if (Platform.OS === 'web') {
+    if (typeof navigator === 'undefined' || !navigator.geolocation) return () => {};
+    let prev: { latitude: number; longitude: number } | null = null;
+    const id = navigator.geolocation.watchPosition(
+      ({ coords: { latitude, longitude } }) => {
+        if (prev && distanceMeters(prev.latitude, prev.longitude, latitude, longitude) < 50) return;
+        prev = { latitude, longitude };
+        onMove(prev);
+      },
+      () => {}
+    );
+    return () => navigator.geolocation.clearWatch(id);
+  }
   let active = true;
   let sub: { remove: () => void } | null = null;
   Location.getForegroundPermissionsAsync()
@@ -99,20 +165,6 @@ export function watchUserPosition(onMove: (pos: { latitude: number; longitude: n
     active = false;
     sub?.remove();
   };
-}
-
-/** Vị trí chính xác + địa chỉ — để ghim quán */
-export async function getCurrentLocationAndAddress(): Promise<CurrentLocation> {
-  await ensurePermission();
-
-  // Dùng vị trí vừa có (≤ 30s, sai số ≤ 50m) để khỏi phải đợi GPS
-  const last = await Location.getLastKnownPositionAsync({ maxAge: 30_000, requiredAccuracy: 50 });
-  const loc =
-    last ?? (await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.High }));
-  const { latitude, longitude, accuracy } = loc.coords;
-
-  const address = await reverseGeocode(latitude, longitude);
-  return { latitude, longitude, accuracy: accuracy ?? 50, address };
 }
 
 /** Địa chỉ của 1 toạ độ (chỉ tra địa chỉ, không đụng GPS / quyền vị trí). Không tra được → null */
@@ -555,15 +607,24 @@ export async function searchAddress(
       const d = 0.4; // ~45km quanh vị trí hiện tại (chỉ ưu tiên, không loại kết quả ở xa)
       params.set('viewbox', `${near.longitude - d},${near.latitude + d},${near.longitude + d},${near.latitude - d}`);
     }
-    const res = await nominatimFetch(`https://nominatim.openstreetmap.org/search?${params}`);
-    if (!res.ok) throw new Error(`Nominatim ${res.status}`);
-    const rows = (await res.json()) as {
-      place_id: number;
-      lat: string;
-      lon: string;
-      name?: string;
-      display_name: string;
-    }[];
+    const search = async () => {
+      const res = await nominatimFetch(`https://nominatim.openstreetmap.org/search?${params}`);
+      if (!res.ok) throw new Error(`Nominatim ${res.status}`);
+      return (await res.json()) as {
+        place_id: number;
+        lat: string;
+        lon: string;
+        name?: string;
+        display_name: string;
+      }[];
+    };
+    let rows = await search();
+    // OpenStreetMap thiếu hầu hết số nhà ở Việt Nam ("123/4 Nguyễn Trãi") → tìm theo tên đường, ghép lại số nhà
+    const house = rows.length === 0 ? /^(\d[\w/.-]*)\s+(.{3,})$/.exec(q) : null;
+    if (house) {
+      params.set('q', house[2]);
+      rows = await search();
+    }
     const list = rows.map((r) => {
       const parts = r.display_name.split(',').map((x) => x.trim());
       const title = r.name || parts[0] || q;
@@ -571,9 +632,9 @@ export async function searchAddress(
       const rest = (r.name ? parts.filter((x) => x !== r.name) : parts.slice(1)).slice(0, 4).join(', ');
       return {
         id: String(r.place_id),
-        title,
+        title: house ? `${house[1]} ${title}` : title,
         subtitle: rest,
-        address: r.display_name,
+        address: house ? `${house[1]} ${r.display_name}` : r.display_name,
         lat: parseFloat(r.lat),
         lng: parseFloat(r.lon),
       };

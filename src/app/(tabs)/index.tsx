@@ -34,7 +34,15 @@ import { useShake } from '@/hooks/useShake';
 import { StarRating } from '@/components/StarRating';
 import { Button } from '@/components/ui/Button';
 import { Chip } from '@/components/ui/Chip';
-import { MAX_PLACE_TAGS, placeInGroup, tagLabel, tagsInGroup, useCategories, type PlaceGroup } from '@/constants/placeTags';
+import {
+  MAX_PLACE_TAGS,
+  placeInGroup,
+  tagLabel,
+  tagsInGroup,
+  useCategories,
+  type PlaceGroup,
+  type PlaceTag,
+} from '@/constants/placeTags';
 import { colors, radius, shadow, shadowSm, statusBarStyle, type } from '@/constants/theme';
 import { useAuth, type Profile } from '@/lib/auth';
 import { loadMapCamera, loadMapPlaces, saveMapCamera, saveMapPlaces } from '@/lib/mapCache';
@@ -54,7 +62,7 @@ import {
   friendlyError,
   priceLevelLabel,
   getQuickPosition,
-  LocationPermissionError,
+  normalizeName,
   releasePlace,
   searchPlaces,
   subscribeToPlaceChanges,
@@ -68,7 +76,7 @@ import { formatPricePerPerson, peekPlacePrice, rememberPlacePrice } from '@/serv
 import { fetchPostsByPlace, timeAgo, useMinuteNow, type PlacePhoto } from '@/services/postService';
 import { fetchMyPosts, groupVisits, type VisitedPlace } from '@/services/profileService';
 import { appAlert, type AppAlertButton } from '@/lib/appAlert';
-import { askOpenSettings } from '@/lib/permissions';
+import { showLocationError } from '@/lib/locationError';
 import { pageMeta } from '@/lib/pageMeta';
 
 export const generateMetadata = pageMeta('Forket');
@@ -171,6 +179,7 @@ export default function MapScreen() {
   const [price, setPrice] = useState<{ placeId: string; value: number | null } | null>(null);
   const [editing, setEditing] = useState(false);
   const [eatOpen, setEatOpen] = useState(false);
+  const [locating, setLocating] = useState(false);
 
   // ---------- Tìm kiếm ----------
   const [query, setQuery] = useState('');
@@ -867,15 +876,23 @@ export default function MapScreen() {
     patchPlace(placeId, { avg_rating: avg, review_count: count });
 
   const goToMe = async () => {
+    // Đã biết vị trí → bay tới ngay cho nút phản hồi liền, rồi mới hỏi vị trí mới
+    const known = userPos;
+    if (known) mapRef.current?.focus(known.latitude, known.longitude, FOCUS_ZOOM);
+    setLocating(true);
     try {
-      // Luôn hỏi vị trí mới (dùng vị trí máy vừa có ≤ 5 phút nên vẫn nhanh), không dùng vị trí lúc mở app
       const c = await getQuickPosition();
       setUserPos({ latitude: c.latitude, longitude: c.longitude });
       mapRef.current?.setUser(c.latitude, c.longitude);
-      mapRef.current?.focus(c.latitude, c.longitude, FOCUS_ZOOM);
+      if (!known || distanceMeters(known.latitude, known.longitude, c.latitude, c.longitude) > 30) {
+        mapRef.current?.focus(c.latitude, c.longitude, FOCUS_ZOOM);
+      }
     } catch (e) {
-      if (e instanceof LocationPermissionError && e.blocked) askOpenSettings('Cần quyền vị trí');
-      else console.warn('Không lấy được vị trí:', e);
+      // Đã bay tới vị trí vừa biết rồi thì lỗi làm mới không đáng làm phiền
+      if (known) console.warn('Không làm mới được vị trí:', e);
+      else showLocationError(e);
+    } finally {
+      setLocating(false);
     }
   };
 
@@ -1019,6 +1036,17 @@ export default function MapScreen() {
     setGroup((cur) => (cur === g ? null : g));
   };
 
+  /** Bấm 1 loại (trên thẻ quán, trong ô tìm) → bản đồ chỉ hiện quán loại đó */
+  const filterByTag = (key: string) => {
+    const tag = categories.tags.find((t) => t.key === key);
+    if (!tag) return;
+    if (searchOpen) closeSearch();
+    setQuery('');
+    openPlace(null);
+    setGroup(tag.group);
+    setSubTags([key]);
+  };
+
   const filterActive = group || onlyPhotos || onlyTop || onlyFav || onlyNew || people.length > 0;
   const pricePerPerson = selected && price?.placeId === selected.id ? price.value : null;
   const wideActions = windowWidth / Math.max(1, fontScale) >= WIDE_ACTIONS_MIN_WIDTH;
@@ -1094,6 +1122,8 @@ export default function MapScreen() {
         {searchOpen ? (
           <SearchPanel
             query={query.trim()}
+            tags={categories.tags}
+            onPickTag={filterByTag}
             results={found.list}
             error={found.error}
             searching={searching || found.q !== query.trim()}
@@ -1205,7 +1235,7 @@ export default function MapScreen() {
               <Text style={styles.diceText}>Ăn gì?</Text>
             </Pressable>
           )}
-          <IconButton icon="locate" label="Vị trí của tôi" onPress={goToMe} />
+          <IconButton icon="locate" label="Vị trí của tôi" onPress={goToMe} loading={locating} />
         </View>
       )}
 
@@ -1311,7 +1341,8 @@ export default function MapScreen() {
                       key={t}
                       small
                       label={tagLabel(t)}
-                      onPress={perm?.can_edit_tags ? () => setEditing(true) : undefined}
+                      accessibilityLabel={`Lọc quán ${tagLabel(t)}`}
+                      onPress={() => filterByTag(t)}
                     />
                   ))}
                   {perm?.can_edit_tags && (
@@ -1396,6 +1427,11 @@ export default function MapScreen() {
                 key={`${selected.id}:${reviewIntent?.placeId === selected.id ? reviewIntent.n : 0}`}
                 placeId={selected.id}
                 meId={meId}
+                photos={photos}
+                onOpenPhoto={(postId) => {
+                  const i = photos.findIndex((ph) => ph.id === postId);
+                  if (i >= 0) setViewerIndex(i);
+                }}
                 onStatsChange={(avg, count) => updateRating(selected.id, avg, count)}
                 autoEditId={reviewIntent?.placeId === selected.id ? reviewIntent.editId : null}
                 onAutoEditDone={() => setReviewIntent((cur) => (cur?.placeId === selected.id ? { ...cur, editId: null } : cur))}
@@ -1481,6 +1517,8 @@ function PlacePhotoThumb({ photo, index, onPress }: { photo: PlacePhoto; index: 
 /** Bảng dưới ô tìm kiếm: chưa gõ → quán đi gần đây / đi nhiều nhất; đã gõ → kết quả */
 function SearchPanel({
   query,
+  tags,
+  onPickTag,
   results,
   error,
   searching,
@@ -1492,6 +1530,8 @@ function SearchPanel({
   onPickVisited,
 }: {
   query: string;
+  tags: PlaceTag[];
+  onPickTag: (key: string) => void;
   results: MapPlace[];
   error: string | null;
   searching: boolean;
@@ -1505,10 +1545,20 @@ function SearchPanel({
   const now = useMinuteNow();
   const dist = (lat: number, lng: number) =>
     userPos ? formatDistance(distanceMeters(userPos.latitude, userPos.longitude, lat, lng)) : null;
+  // Gõ "phở" → ngoài quán có tên đó, còn cho lọc theo loại quán
+  const key = normalizeName(query);
+  const matchedTags = key ? tags.filter((t) => normalizeName(t.label).includes(key)).slice(0, 8) : [];
 
   return (
     <View style={[styles.panel, { maxHeight }]}>
       <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.panelBody}>
+        {matchedTags.length > 0 && (
+          <View style={styles.panelTags}>
+            {matchedTags.map((t) => (
+              <Chip key={t.key} small label={t.label} accessibilityLabel={`Lọc quán ${t.label}`} onPress={() => onPickTag(t.key)} />
+            ))}
+          </View>
+        )}
         {query ? (
           error ? (
             <Text style={styles.panelEmpty}>{error}</Text>
@@ -1656,6 +1706,7 @@ const styles = StyleSheet.create({
   panelBody: { paddingVertical: 8 },
   panelTitle: { ...type.overline, color: colors.textMuted, marginHorizontal: 16, marginTop: 8, marginBottom: 2 },
   panelEmpty: { color: colors.textMuted, fontSize: 14, textAlign: 'center', padding: 20, lineHeight: 20 },
+  panelTags: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, paddingHorizontal: 16, paddingVertical: 6 },
   panelLoader: { marginVertical: 20 },
   resultRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16, paddingVertical: 8 },
   resultPressed: { backgroundColor: colors.surfaceHigh },

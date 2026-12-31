@@ -9,10 +9,9 @@ import { Avatar } from '@/components/Avatar';
 import { StarRating } from '@/components/StarRating';
 import { Button } from '@/components/ui/Button';
 import { colors, radius } from '@/constants/theme';
-import { formatMoney } from '@/lib/money';
 import { askReport } from '@/lib/report';
 import { friendlyError } from '@/services/placeService';
-import { timeAgo } from '@/services/postService';
+import { timeAgo, type PlacePhoto } from '@/services/postService';
 import {
   deleteReview,
   fetchMyUnreviewedPosts,
@@ -29,6 +28,10 @@ import { appAlert } from '@/lib/appAlert';
 type Props = {
   placeId: string;
   meId: string | undefined;
+  /** Ảnh check-in của quán (để hiện ảnh món trong từng đánh giá) */
+  photos: PlacePhoto[];
+  /** Bấm ảnh trong đánh giá → mở xem ảnh đó */
+  onOpenPhoto: (postId: string) => void;
   /** Báo điểm trung bình + số đánh giá mới để cập nhật thẻ quán / marker */
   onStatsChange?: (avg: number | null, count: number) => void;
   /** Mở sẵn ô viết / sửa: id đánh giá cần sửa, hoặc 'new' để viết mới (đi từ hồ sơ) */
@@ -42,7 +45,7 @@ const MAX_PER_PLACE = 10;
 // Điểm quán = trung bình điểm trung bình của từng người (khớp server)
 const stats = reviewStats;
 
-export function PlaceReviews({ placeId, meId, onStatsChange, autoEditId, onAutoEditDone }: Props) {
+export function PlaceReviews({ placeId, meId, photos, onOpenPhoto, onStatsChange, autoEditId, onAutoEditDone }: Props) {
   // Chỉ xét lúc mở thẻ quán (component được tạo lại theo từng quán / từng lần đi từ hồ sơ)
   const wantEdit = useRef(autoEditId ?? null);
   const [reviews, setReviews] = useState<Review[]>([]);
@@ -215,6 +218,15 @@ export function PlaceReviews({ placeId, meId, onStatsChange, autoEditId, onAutoE
 
   const hasMine = mineList.length > 0;
 
+  // Ảnh của từng đánh giá, giống mục Đánh giá ở hồ sơ: gắn món → đúng ảnh món đó;
+  // chưa gắn → các ảnh chưa gắn của người đó ở quán này (chỉ ở đánh giá đầu tiên của họ, khỏi lặp)
+  const linked = new Set(reviews.map((r) => r.post_id).filter(Boolean));
+  const photosOf = (r: Review): ReviewThumb[] => {
+    if (r.post) return [r.post];
+    if (reviews.find((x) => !x.post_id && x.user_id === r.user_id)?.id !== r.id) return [];
+    return photos.filter((p) => p.author?.id === r.user_id && !linked.has(p.id));
+  };
+
   return (
     <View style={styles.wrap}>
       {/* Ô viết / sửa đánh giá */}
@@ -286,6 +298,8 @@ export function PlaceReviews({ placeId, meId, onStatsChange, autoEditId, onAutoE
         <ReviewRow
           key={r.id}
           review={r}
+          photos={photosOf(r)}
+          onOpenPhoto={onOpenPhoto}
           actions={
             <MoreButton
               label="Tuỳ chọn đánh giá"
@@ -309,6 +323,8 @@ export function PlaceReviews({ placeId, meId, onStatsChange, autoEditId, onAutoE
             <ReviewRow
               key={r.id}
               review={r}
+              photos={photosOf(r)}
+              onOpenPhoto={onOpenPhoto}
               onOpenAuthor={() => router.push({ pathname: '/user/[id]', params: { id: r.user_id } })}
               actions={
                 <MoreButton
@@ -347,12 +363,18 @@ function MoreButton({ label, onPress }: { label: string; onPress: () => void }) 
   );
 }
 
+type ReviewThumb = { id: string; image_url: string; thumb_url?: string | null; dish?: string | null };
+
 function ReviewRow({
   review,
+  photos,
+  onOpenPhoto,
   actions,
   onOpenAuthor,
 }: {
   review: Review;
+  photos: ReviewThumb[];
+  onOpenPhoto: (postId: string) => void;
   actions?: React.ReactNode;
   /** Có → bấm ảnh / tên để mở trang người viết */
   onOpenAuthor?: () => void;
@@ -387,26 +409,26 @@ function ReviewRow({
       ) : (
         <View style={styles.rowTop}>{head}</View>
       )}
-      {review.post ? (
-        <View style={styles.rowBody}>
-          <View style={styles.dishLine}>
-            <Image
-              source={{ uri: review.post.thumb_url ?? review.post.image_url }}
-              style={styles.dishLineImg}
-              contentFit="cover"
-            />
-            <Text style={styles.dishLineText} numberOfLines={1}>
-              {review.post.dish || 'Món đã check-in'}
-              {review.post.price ? ` · ${formatMoney(review.post.price)}` : ''}
-            </Text>
-          </View>
-        </View>
-      ) : null}
       {review.comment ? (
         <View style={styles.rowBody}>
           <Text style={styles.comment}>{review.comment}</Text>
         </View>
       ) : null}
+      {photos.length > 0 && (
+        <View style={[styles.rowBody, styles.thumbs]}>
+          {photos.map((p) => (
+            <Pressable
+              key={p.id}
+              style={({ pressed }) => [styles.thumb, pressed && styles.dim]}
+              onPress={() => onOpenPhoto(p.id)}
+              accessibilityRole="imagebutton"
+              accessibilityLabel={p.dish ? `Xem ảnh ${p.dish}` : 'Xem ảnh check-in'}
+            >
+              <Image source={{ uri: p.thumb_url ?? p.image_url }} style={StyleSheet.absoluteFill} contentFit="cover" transition={150} />
+            </Pressable>
+          ))}
+        </View>
+      )}
       {/* Nút "…" ghim ở góc phải trên của thẻ */}
       {actions && <View style={styles.rowActions}>{actions}</View>}
     </View>
@@ -447,18 +469,8 @@ const styles = StyleSheet.create({
   rowInfo: { flex: 1, justifyContent: 'center', gap: 2 },
   rowNameLine: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   rowBody: { paddingLeft: 46 },
-  dishLine: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    alignSelf: 'flex-start',
-    maxWidth: '100%',
-    paddingRight: 12,
-    borderRadius: radius.pill,
-    backgroundColor: colors.surfaceHigh,
-  },
-  dishLineImg: { width: 26, height: 26, borderRadius: 13, backgroundColor: colors.surface },
-  dishLineText: { color: colors.text, fontSize: 13, fontWeight: '600', flexShrink: 1 },
+  thumbs: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+  thumb: { width: 58, height: 58, borderRadius: 10, overflow: 'hidden', backgroundColor: colors.caramelSoft },
   dishPick: { gap: 8 },
   dishPickLabel: { color: colors.textMuted, fontSize: 12, fontWeight: '700' },
   dishPickRow: { gap: 8 },

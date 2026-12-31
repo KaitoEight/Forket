@@ -13,6 +13,9 @@ export type MapViewport = {
   maxLat: number;
   maxLng: number;
   zoom: number;
+  /** Đúng điểm giữa màn hình bản đồ */
+  centerLat: number;
+  centerLng: number;
   /** true = người dùng tự kéo / zoom (không phải do app bay tới) */
   user?: boolean;
 };

@@ -19,10 +19,9 @@ import {
   formatDistance,
   friendlyError,
   getQuickPosition,
-  LocationPermissionError,
   type MapPlace,
 } from '@/services/placeService';
-import { askOpenSettings } from '@/lib/permissions';
+import { showLocationError } from '@/lib/locationError';
 
 type Pos = { latitude: number; longitude: number };
 type Candidate = { place: MapPlace; badges: string[] };
@@ -248,8 +247,7 @@ export function WhatToEatSheet({ userPos, onClose, onOpenPlace, onDirections, on
       const c = await getQuickPosition();
       setPos({ latitude: c.latitude, longitude: c.longitude });
     } catch (e) {
-      if (e instanceof LocationPermissionError && e.blocked) askOpenSettings('Cần quyền vị trí');
-      else console.warn('Không lấy được vị trí:', e);
+      showLocationError(e);
     } finally {
       setLocating(false);
     }

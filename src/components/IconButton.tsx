@@ -1,6 +1,6 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import type { ComponentProps } from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Pressable, StyleSheet, View } from 'react-native';
 
 import { Text } from '@/components/AppText';
 import { colors, isDark, shadowSm } from '@/constants/theme';
@@ -15,6 +15,8 @@ type Props = {
   size?: number;
   color?: string;
   disabled?: boolean;
+  /** Đang chạy: vòng xoay thay icon, không bấm được */
+  loading?: boolean;
   /** Nút to hơn (52px) cho hàng điều khiển camera */
   large?: boolean;
   /** Nút nhỏ nền nhạt, không bóng (dùng trong thẻ / bottom sheet) */
@@ -32,6 +34,7 @@ export function IconButton({
   size = 20,
   color = colors.text,
   disabled,
+  loading,
   large,
   subtle,
   badge,
@@ -43,7 +46,8 @@ export function IconButton({
       accessibilityLabel={badge ? `${label} (${badge})` : label}
       hitSlop={subtle ? 10 : 6}
       onPress={onPress}
-      disabled={disabled}
+      disabled={disabled || loading}
+      accessibilityState={{ busy: !!loading, disabled: !!disabled || !!loading }}
       style={({ pressed }) => [
         styles.btn,
         large && styles.large,
@@ -52,7 +56,7 @@ export function IconButton({
         disabled && styles.disabled,
       ]}
     >
-      <Ionicons name={icon} size={size} color={color} />
+      {loading ? <ActivityIndicator size="small" color={color} /> : <Ionicons name={icon} size={size} color={color} />}
       {!!badge && badge > 0 && (
         <View style={[styles.badge, badgeTone === 'danger' && styles.badgeDanger]} pointerEvents="none">
           <Text style={[styles.badgeText, badgeTone === 'danger' && styles.badgeTextDanger]}>

@@ -333,11 +333,13 @@ export function buildMapHtml(center: LatLng, zoom: number) {
   // user = người dùng tự kéo / zoom (sự kiện có originalEvent), không phải do app gọi flyTo
   function emitViewport(user) {
     var b = map.getBounds();
+    var c = map.getCenter();
     send({
       type: 'viewport',
       minLat: b.getSouth(), minLng: b.getWest(),
       maxLat: b.getNorth(), maxLng: b.getEast(),
       zoom: map.getZoom(),
+      centerLat: c.lat, centerLng: c.lng,
       user: !!user
     });
   }

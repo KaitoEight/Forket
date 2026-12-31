@@ -31,6 +31,12 @@ export function parseAmount(text: string): number | null {
 
 export const MAX_AMOUNT = 1_000_000_000;
 
+/** Giá món: như parseAmount, nhưng gõ "50" hiểu là 50.000đ (không có món nào dưới 1.000đ) */
+export function parseDishPrice(text: string): number | null {
+  const value = parseAmount(text);
+  return value !== null && value < 1_000 ? value * 1_000 : value;
+}
+
 /**
  * Chia đều `total` cho `count` người: mỗi người `share` (làm tròn xuống tới 1.000đ),
  * phần lẻ dồn hết vào 1 người (người trả bill) → người đó trả `rest`. Tổng luôn đúng bằng `total`.

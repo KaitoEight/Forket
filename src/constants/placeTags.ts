@@ -84,12 +84,18 @@ const DEFAULTS: Categories = {
   ],
 };
 
-let snapshot: Categories = DEFAULTS;
+/** Loại quán xếp theo bảng chữ cái tiếng Việt (nhóm vẫn theo thứ tự trên server) */
+function sorted(c: Categories): Categories {
+  return { groups: c.groups, tags: [...c.tags].sort((a, b) => a.label.localeCompare(b.label, 'vi')) };
+}
+
+const INITIAL = sorted(DEFAULTS);
+let snapshot: Categories = INITIAL;
 const listeners = new Set<() => void>();
 
 /** Cập nhật phân loại (sau khi nạp từ server) và báo cho các màn đang hiển thị */
 export function setCategories(next: Categories) {
-  snapshot = next;
+  snapshot = sorted(next);
   listeners.forEach((l) => l());
 }
 
@@ -105,7 +111,7 @@ export function useCategories(): Categories {
   return useSyncExternalStore(
     subscribe,
     () => snapshot,
-    () => DEFAULTS
+    () => INITIAL
   );
 }
 

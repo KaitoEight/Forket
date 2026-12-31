@@ -2,6 +2,7 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
+  Keyboard,
   KeyboardAvoidingView,
   Modal,
   Pressable,
@@ -12,9 +13,11 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Text, TextInput } from '@/components/AppText';
+import { MapPointPicker } from '@/components/MapPointPicker';
 import { colors, radius } from '@/constants/theme';
 import {
   friendlyError,
+  normalizeName,
   searchAddress,
   searchPlaces,
   type AddressSuggestion,
@@ -29,13 +32,21 @@ type Props = {
   current: CurrentLocation | null;
   /** Quay về vị trí GPS hiện tại */
   onUseGps: () => Promise<void>;
-  /** Chọn 1 địa chỉ từ gợi ý */
-  onPickAddress: (loc: CurrentLocation) => Promise<void>;
+  /** Chọn 1 điểm (địa chỉ / ghim trên bản đồ). newPlaceName: tên quán mới muốn thêm ở đó */
+  onPickAddress: (loc: CurrentLocation, newPlaceName?: string) => Promise<void>;
   /** Chọn 1 quán đã lưu trên Forket */
   onPickPlace: (place: MapPlace) => Promise<void>;
 };
 
-/** Chọn vị trí check-in: GPS hiện tại, quán đã lưu, hoặc nhập địa chỉ cụ thể (có gợi ý) */
+/** Màn đặt ghim đang mở: từ đâu, địa chỉ kèm theo, và tên quán mới (nếu đang thêm quán) */
+type PinStep = {
+  start: { latitude: number; longitude: number } | null;
+  address?: string;
+  typed?: boolean;
+  newPlaceName?: string;
+};
+
+/** Chọn vị trí check-in: GPS hiện tại, quán đã lưu, địa chỉ (có gợi ý), hoặc đặt ghim trên bản đồ */
 export function LocationPickerSheet({ visible, onClose, current, onUseGps, onPickAddress, onPickPlace }: Props) {
   const insets = useSafeAreaInsets();
   const [query, setQuery] = useState('');
@@ -46,6 +57,7 @@ export function LocationPickerSheet({ visible, onClose, current, onUseGps, onPic
   const [searchingAddress, setSearchingAddress] = useState(false);
   const [applying, setApplying] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [pin, setPin] = useState<PinStep | null>(null);
 
   const q = query.trim();
 
@@ -69,6 +81,8 @@ export function LocationPickerSheet({ visible, onClose, current, onUseGps, onPic
   // Địa chỉ (OpenStreetMap): chỉ tìm khi bấm Tìm trên bàn phím / dòng "Tìm địa chỉ", không tìm theo từng chữ gõ
   const findAddress = () => {
     const text = q;
+    // Bàn phím che mất kết quả bên dưới → đóng lại
+    Keyboard.dismiss();
     if (text.length < 3 || searchingAddress || addresses?.q === text) return;
     setSearchingAddress(true);
     searchAddress(text, current)
@@ -77,14 +91,20 @@ export function LocationPickerSheet({ visible, onClose, current, onUseGps, onPic
       .finally(() => setSearchingAddress(false));
   };
 
+  const reset = () => {
+    setQuery('');
+    setPlaces([]);
+    setAddresses(null);
+    setError(null);
+    setPin(null);
+  };
+
   const run = async (key: string, action: () => Promise<void>) => {
     setApplying(key);
     setError(null);
     try {
       await action();
-      setQuery('');
-      setPlaces([]);
-      setAddresses(null);
+      reset();
       onClose();
     } catch (e) {
       setError(friendlyError(e) ?? 'Không dùng được vị trí này');
@@ -94,17 +114,46 @@ export function LocationPickerSheet({ visible, onClose, current, onUseGps, onPic
   };
 
   const close = () => {
-    setQuery('');
-    setPlaces([]);
-    setAddresses(null);
-    setError(null);
+    reset();
     onClose();
+  };
+
+  const openPin = (step: PinStep) => {
+    Keyboard.dismiss();
+    setPin(step);
   };
 
   const showPlaces = q.length > 0 ? places : [];
   const addressDone = q.length >= 3 && addresses?.q === q;
   const showAddresses = addressDone && addresses ? addresses.list : [];
   const searching = searchingPlaces || searchingAddress;
+  // Đã tìm mà bản đồ không biết địa chỉ này → vẫn dùng được: đặt ghim, giữ địa chỉ vừa gõ
+  const unknownAddress = addressDone && showAddresses.length === 0;
+  const here = current ? { latitude: current.latitude, longitude: current.longitude } : null;
+  // Gõ tên quán (không phải số nhà) mà chưa có quán nào trùng tên → cho thêm quán mới
+  const canAddPlace =
+    q.length >= 2 && !/^\d/.test(q) && !places.some((p) => normalizeName(p.name) === normalizeName(q));
+
+  if (pin) {
+    return (
+      <Modal visible={visible} transparent animationType="slide" onRequestClose={() => setPin(null)}>
+        <MapPointPicker
+          start={pin.start}
+          address={pin.address}
+          typed={pin.typed}
+          onBack={() => setPin(null)}
+          onPickPoint={async (loc) => {
+            await onPickAddress(loc, pin.newPlaceName);
+            close();
+          }}
+          onPickPlace={async (p) => {
+            await onPickPlace(p);
+            close();
+          }}
+        />
+      </Modal>
+    );
+  }
 
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={close}>
@@ -151,6 +200,23 @@ export function LocationPickerSheet({ visible, onClose, current, onUseGps, onPic
               onPress={() => run('gps', onUseGps)}
             />
 
+            <Row
+              icon="map"
+              iconTint={colors.brown}
+              title="Chọn trên bản đồ"
+              sub={unknownAddress ? q : undefined}
+              onPress={() => openPin(unknownAddress ? { start: here, address: q, typed: true } : { start: here })}
+            />
+
+            {canAddPlace && (
+              <Row
+                icon="add"
+                iconTint={colors.accent}
+                title={`Thêm quán mới “${q}”`}
+                onPress={() => openPin({ start: here, address: current?.address, newPlaceName: q })}
+              />
+            )}
+
             {current?.custom && (
               <Row
                 icon="pin"
@@ -192,18 +258,12 @@ export function LocationPickerSheet({ visible, onClose, current, onUseGps, onPic
                 iconTint={colors.brown}
                 title={a.title}
                 sub={a.subtitle}
-                busy={applying === `a-${a.id}`}
-                onPress={() =>
-                  run(`a-${a.id}`, () =>
-                    onPickAddress({ latitude: a.lat, longitude: a.lng, accuracy: 0, address: a.address, custom: true })
-                  )
-                }
+                // Mở bản đồ tại đó: thấy ngay các quán xung quanh, chỉnh ghim cho đúng cửa
+                onPress={() => openPin({ start: { latitude: a.lat, longitude: a.lng }, address: a.address })}
               />
             ))}
 
-            {addressDone && !searching && showPlaces.length === 0 && showAddresses.length === 0 && (
-              <Text style={styles.empty}>Không tìm thấy “{q}”</Text>
-            )}
+            {unknownAddress && !searching && <Text style={styles.empty}>Không tìm thấy địa chỉ “{q}”</Text>}
           </ScrollView>
         </View>
       </KeyboardAvoidingView>
